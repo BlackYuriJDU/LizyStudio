@@ -1547,9 +1547,22 @@ HISTORY P-0120（2026-11-20 accepted）。Python 3.10（EOL 2026-10）を対応�
 
 ---
 
+## Phase v3-29: P-0124 + P-0122 — config の書き込みの答えを保存の view にし、Re-tune を Tune job に届ける（Issue #799 root 1 / #734）
+
+HISTORY P-0124 と P-0122（2026-11-29 accepted）。`PUT /config`・`PATCH /config`・upload の 2xx の答えを、次の `GET /config` と同じ保存の view にする（INV-W1 / INV-W2 / INV-W4）。#734 の最小の変更（`e527b65` / `0470900` と、preset の読み込みと undo / redo の `tuning: null`）を同じ PR に入れる。#799 root 2 と P-0123（#788）は範囲外。
+
+| サブフェーズ | 内容 | 状態 | PR |
+|---|---|---|---|
+| v3-29a | P-0124 と P-0122 を 1 つの PR で実装し、squash merge する（#783 の merge `ec71b15` の上） | ⏳ 未着手 | — |
+
+**DoD:**
+- [ ] P-0124 と P-0122 の Acceptance Criteria を、1 つの PR の CI で満たす
+
+---
+
 ## 採番ガイダンス（v3-28 以降）
 
 - 新規 Proposal は **P-0102** 以降を起票（P-0101 = 2026-05-05 metric-compat watchlist Decision、P-0099 = 2026-05-06 R-1 invariants）。
-- 仕様変更を伴う作業は HISTORY.md に Proposal → 本 PLAN.md にフェーズ追加（`v3-27` = P-0119、`v3-28` = P-0120、次は `v3-29`...）の順で進める。
+- 仕様変更を伴う作業は HISTORY.md に Proposal → 本 PLAN.md にフェーズ追加（`v3-27` = P-0119、`v3-28` = P-0120、`v3-29` = P-0124 + P-0122、次は `v3-30`...）の順で進める。
 - 詳細な未着手バックログは `docs/ROADMAP.md` を参照。
 - v0.6+ 候補: 第 2 backend (Issue #403)、Tailwind v4 (#125)、P-0087 Phase 3、LLM 統合、PyTorch backend、監査ログ・認証。

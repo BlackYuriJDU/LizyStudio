@@ -158,7 +158,7 @@
 
 ## 3. アクティブ：仕様変更を伴う Proposal
 
-> **状態サマリ**: 直近のアクティブ Proposal はすべて Decision 確定 + 着地済（P-0099 / P-0102 / P-0103 = v0.5.0、P-0104 / P-0105 / P-0106 = Tune workflow & metric-compat）。新規 Proposal は **P-0107 以降**を採番。
+> **状態サマリ**: P-0122（#734）と P-0124（#799 root 1）は Accepted（2026-11-29）で、実装は未着手（PLAN v3-29、1 つの PR）。それより前のアクティブ Proposal はすべて Decision 確定 + 着地済（P-0099 / P-0102 / P-0103 = v0.5.0、P-0104 / P-0105 / P-0106 = Tune workflow & metric-compat）。新規 Proposal は **P-0107 以降**を採番。
 
 ### 3.-1 v0.5 R-1 / R-2 / R-4 Proposal 群（P-0099, P-0102, P-0103 — すべて着地済）
 
@@ -176,7 +176,8 @@
 - **P-0113** (Approved 2026-10-19、下限は P-0120 で 3.11 に変更): Python と uv の toolchain の約束。対応範囲 = テストしている版（3.11〜3.14、上限なし。P-0120 の前は 3.10〜3.14）、`.python-version` = 3.12、`[tool.uv] required-version = ">=0.13"`。手順書は CONTRIBUTING.md § Getting started に一本化。
 - **P-0120** (✅ shipped 2026-11-27 in v0.9.0, PR #776, Issue #775, PLAN v3-28): Python の下限を 3.11 に上げる（Change Gate: 配布メタデータ・CI の必須 check）。Python 3.10 では pandas 2.3.3 に解決され、pandas 3 で撮った過去の job の fixture を読めず、Nightly の `backend (3.10)` が落ちていた。`requires-python`・classifiers・ruff の target・PR と Nightly の matrix・Ruleset の必須 check（`backend (3.10)` → `backend (3.12)`）・`uv.lock`・文書。0.9.0 で出す。
 - **P-0121** (✅ shipped 2026-11-27 in v0.9.0, PR #784, Issue #777 closed): 読めない保存モデル（`analysis_context.pkl` が unpickle できない）を理由つきの 409 `MODEL_ARTIFACT_INVALID`（`reason` `unreadable_analysis_context`）で拒否し、`POST /api/jobs/{id}/export` の分類されない失敗を 500 `EXPORT_ERROR` の固定文言（例外の文字列なし）にする（Change Gate: API のエラー契約）。
-- **#734 / P-0122** (⏸ 0.9.0 から外した、owner 2026-11-27): `tuning.re_tune` が job に届かない件。`tuning` key が省かれたときの規則が、どちらの向きでも破れるため、Proposal の再設計が要る。branch は archive tag をつけて保留。
+- **#734 / P-0122** (Accepted 2026-11-29、PLAN v3-29、実装は未着手): `tuning.re_tune` を保存して Tune job に届ける。#734 の最小の変更（`e527b65` / `0470900` と、preset の読み込みと undo / redo の `tuning: null`）に縮めた（v1〜v6 の経緯は HISTORY P-0122）。P-0124 と 1 つの PR でだけ出す。
+- **P-0124** (Accepted 2026-11-29、Issue #799 root 1、PLAN v3-29、実装は未着手): `PUT /config`・`PATCH /config`・upload の 2xx の答えを、次の `GET /config` と同じ保存の view にする（Change Gate: shared-state-invariant）。P-0122 と 1 つの PR で squash merge する。#799 root 2（Tune 設定の 2 つの保存先）と P-0123（#788）は範囲外。
 - **P-0119** (✅ shipped 2026-11-20 in v0.8.1, PR #768, Issue #613 / #697 closed, PLAN v3-27): job の status・cancel / pause flag・active slot を親の 1 つの遷移 primitive で動かす（Change Gate: state-machine, concurrency-ownership, shared-state-invariant）。PR-A（primitive と親側の書き手）と PR-B（子は outcome file のみ書く）を 1 つの PR #768（`develop` base）にまとめた。PR-A 単独では subprocess mode の e2e が落ちたため。CLAUDE.md §1.1 は新規 Proposal を ROADMAP §2 に足すとするが、§2 は「直近完了」の表なので、先例（P-0110 / P-0116 / P-0117）に合わせて本 §3 に置いた。
 - **P-0117** (✅ merged to develop 2026-11-05, release 待ち = v0.8.0, Issue #748, PR #749〜#752): lizyml 0.21.1 に追従する。D1 (0.20 の corpus) / D2 (拒否のエラー分類) / D3 (版をまたぐ unpause の拒否) / D4 (メモリ警告) / D5 (機械的な変更) を実装済み。残課題は #719、#729、#733、#734（0.9.0 から外した。owner 2026-11-27）、#717、上流 nbx-liz/LizyML#406。
 - **P-0116** (✅ shipped 2026-10-22 as v0.7.0, PR #722, Issue #721): lizyml 0.20.0 に追従する。残課題は #733（0.20 での `/resume`）、#734（`tuning.re_tune` が job に届かない）、#737（CLI の `--jobs-dir`）、#727、#729、#732。

@@ -5623,3 +5623,288 @@ develop `77f8eda`、lizyml 0.21.1（`uv.lock:593`）での観察。再現は Pyt
 - 2026-11-26 **Accepted — (A)**（owner）。判別は code `DESERIALIZATION_FAILED` + `context` の key がちょうど `{"path"}` + `user_message` の固定の前方一致で、`analysis_context` の unpickle の失敗だけを 409 にする。(B) は採らない。上流 LizyML に構造の判別子を依頼する Issue（(D)）を実装と同時に起こす。Codex critique: 3 round（`lizystudio-p0121-critique-20261126`）+ 1 round の delta check（`lizystudio-p0121-delta-20261126`）で APPROVE。
 - 2026-11-27 実装: `error_mapping.py` の `Rule.message_prefix` と `unreadable_analysis_context` の行、`ExportError` の固定文言（`api/jobs.py` の export handler）、BLUEPRINT §6.1 / §6.2、`docs/api.md`、CHANGELOG、`tests/integration/test_p0121_unreadable_analysis_context.py` と `tests/test_p0117_error_mapping.py`。上流 LizyML への構造の判別子の Issue（(D)）は nbx-liz/LizyML#435 として起票済み。lizyml の対応版が出たら、本行を `context` の判別に置き換える（その lizyml の bump の PR で行う）。
 - **2026-11-27 shipped in 0.9.0**: PR #784（develop `4d5296a`）。v0.9.0 で release。Issue #777 は close 済み。
+
+
+### P-0122: Tune タブの Re-tune 設定（`tuning.re_tune`）を保存して Tune job に届ける（Change Gate: workspace の tuning のデータの流れ、Issue #734）
+
+- **Date:** 2026-11-27 起票（v1）。v6 まで再設計した後、2026-11-29 の owner ruling で #734 の最小の変更に縮めた（本 entry）。
+- **Status:** Accepted（owner 2026-11-29、P-0124 と同時。[#734 comment 7243758532](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7243758532)、範囲は [#734 comment 7241509562](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7241509562)）。実装は未着手（P-0124 と 1 つの PR で入れる）。
+- **Issue:** #734
+- **Related:**
+  - Proposal: P-0109（absorb / view の shim）、P-0116 child 6（多 round の unpause）、**P-0124**（#799 root 1。本案の hard dependency）、P-0111（#528）、P-0123（#788、保留）。
+  - 流用する実装: `fix/734-retune-through-put-config` の `e527b65`・`0470900`（archive tag `archive/734-retune-through-put-config`）。
+  - 先送り: #799 root 2（Tune 設定の 2 つの保存先）。
+
+Gate-category: none
+
+#### Motivation
+
+develop `184a1e7` で確かめた。
+
+- Re-tune の設定は `tuning.re_tune` に dict（ON）か `null`（OFF）を書き、`PUT /config` を通る（`RetuneSettingsSection.tsx:62-72`）。
+- absorb は `tuning` を overrides に吸収し、保存する config から外す（`services/workspace.py:792-804`）。`TuningOverrides` に `re_tune` は無い（`backends/types.py:85-96`）。
+- runner と retune は、job の config の `re_tune` を読む（`training.py:85-98`、`:337`、`api/retune.py:332-338`）。そのため、UI の経路の Tune は常に 1 round で走る（DC4）。
+- owner の ruling（2026-11-27、[#734 comment 7215094279](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7215094279)）:
+  - 全置換の後、Re-tune は置き換える内容に従う。
+  - Re-tune を持たない preset・undo の snapshot は OFF にする。preset と history の entry は、保存した時の Re-tune を持つ。
+  - Apply to Fit は Tune の設定を送らないので、Re-tune を変えない。
+
+#### 変更
+
+1. **server（`e527b65` のまま。test は `0470900` を足す）。**
+   - body に `tuning` key が無い: overrides と、保存済みの dict の `re_tune` を保つ（`absorb_legacy_tuning`）。
+   - body に `tuning` key が有る: overrides を今と同じく置き換える。`re_tune` は block の値で、dict のときだけ保存する config に `{"tuning": {"re_tune": …}}` として残す。dict でなければ（`tuning: null`、`tuning: {}`、`re_tune: null` を含む）消す。`re_tune` 以外の overrides の外の key は残さない（`materialize_overrides_into_legacy_tuning` が拾って生き返らせるため）。
+   - view（`get_legacy_config_view`）は、投影した `tuning` の横に保存済みの dict の `re_tune` を返す。投影が何も出さないときは、保存の block がそのまま返る。materialize は変えない（`services/workspace.py:640`、`:857`）。
+   - 規則は `PUT /config` と、body を持つ `POST /fit`・`/tune`（`api/workspace.py:634`、`:708`）で同じである。どれも `absorb_legacy_tuning` を通る。
+   - `0470900`: YAML の import の `tuning.optuna.params` と `tuning.re_tune` が、GET、その view の PUT、それを body にした `POST /tune` で残ること、保存の config が optuna の block の無い `tuning: {re_tune}` を持つ fit job の `GET /jobs/{id}/export-code` が答えることを固定する。
+2. **frontend: preset と undo / redo の OFF。**
+   - preset の読み込み（`useModelPanelData.ts:397-403` の `merged`）と undo / redo（`:313-356`）で、`tuning` key が無ければ `tuning: null` を足す。
+   - Re-tune を持たない preset・snapshot は OFF になる。この body は overrides も空にする（ruling 7215094279 の「置き換える内容に従う」。P-0124 probe 1 の reset）。
+3. **v6 の変更 3（`onWriteCommitted` で前の cache の `re_tune` を写す）は落とした。** P-0124 で書き込みの答えが保存の view になり、view は変更 1 で保存済みの `re_tune` を持つ。そのため、Apply to Fit（`tuning` の無い body）の後も、`onWriteCommitted` が書く cache に `re_tune` が残る。frontend で補う回避策は要らない。
+
+#### 依存（hard constraint）
+
+本案は P-0124 と 1 つの PR でだけ出す（[#734 comment 7241509562](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7241509562)、[#799 comment 7243562207](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7243562207)）。どちらか一方だけでは壊れる。
+
+- 本案だけ（答えが echo のまま）: Apply to Fit の答えに `tuning` が無いので、cache から `re_tune` が消え、UI は OFF を表示する。そこから Tune を編集すると `re_tune` の無い block が送られ、保存した値が消える（v6 の変更 3 が補おうとした問題）。
+- P-0124 だけ: Re-tune の toggle が PUT の直後に OFF に戻り、`tuning` の無い history の entry や preset に戻っても Tune の reset が効かない（P-0124 の互換性、probe 1）。
+
+PR は squash merge で 1 つの commit として develop に入り、release の tag は develop から main への release merge からだけ切る（P-0124 の出荷の制約と Decision）。
+
+#### 範囲外
+
+- #799 root 2: upload と PATCH が生の `ws.config["tuning"]` に書き、overrides と食い違うこと。import した Tune の値が効かないこと、import の後の badge を含む。
+- 書き込みの答えを保存の view にすること自体（P-0124 が持つ）。
+- 並行性、P-0123（#788）。
+- `re_tune` の値の検証の時期。今のまま Tune の worker の中で `parse_re_tune` が検証する（`training.py:332-337`）。保存の時点の検証は範囲外とする（Decision の Q3）。
+
+#### 設計の経緯（v1〜v6）
+
+- **v1（2026-11-27）:** `e527b65` の規則のまま。critique `lizystudio-p0122-critique-20261127` round 1 は CHANGES_REQUESTED。`tuning` key が省かれたときの規則が、どちらの向きでも破れる。保てば、全置換（`tuning` の無い preset、undo、`tuning` を外す Apply to Fit）の後に server は ON、UI は OFF になる。消せば、Apply to Fit のたびに OFF になる（[#734 comment 7210331289](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7210331289)）。owner は製品の振る舞いを先に決めた（ruling 7215094279、上の Motivation）。
+- **v1〜v3:** echo の答えを残し、書き手ごとの例外（`onWriteCommitted` が cache の `tuning` を残す、`tuning` の key の無い body は保存の `tuning` block 全体を保つ）で補った。v3 の 3 round と delta check は、毎回 cache と server の食い違いを見つけた。根本の原因は `PUT /config` が request body を返し、frontend がそれを cache することである。owner は書き込みの 2xx の答えを保存の view にすると決めた（2026-11-27、[#734 comment 7219199486](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7219199486)）。
+- **v4:** 答えを view にする変更を本案の中で行った。critique round 1 は、funnel を使わない分岐の cache の書き込みと等しさの guard に、さらに作業が要ることを見つけた（[#734 comment 7221741346](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7221741346)）。
+- **v5:** upload と PATCH も PUT と同じく absorb し、Tune の設定を 1 つの保存先にした（2026-11-28、[#734 comment 7221805910](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7221805910)）。critique は 5 つの major を見つけた（無関係な PATCH が Tune の意図を消す、upload と PATCH が今 Tune が使う生の設定を捨てる、Tune タブの inner split の自動補正が PUT 0 回の first mount と衝突する、wire の形の等しさの guard が余計な PUT を送り明示の clear を落とす、dry-run の検証が保存の gate とずれる。#799 の本文）。
+- **v6（2026-11-28）:** #734 の元の範囲に戻した（[#734 comment 7240953950](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7240953950)）。2 つの root と、それらへの ruling は #799 に移した。Apply to Fit の後に、前の cache の `re_tune` を `onWriteCommitted` で写す回避策（v6 の変更 3）を置いた。critique round 1 の 3 つの major は、すべてこの回避策から出た。回避策は `PUT /config` が request を echo することを補うものである。
+- **本 entry（2026-11-29）:** #799 root 1 を先に直す（P-0124）。#734 は server の変更（`e527b65` / `0470900`）と、preset の読み込みと undo / redo の `tuning: null` だけで出し、cache の回避策は置かない（[#734 comment 7241509562](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7241509562)）。
+
+#### Alternatives
+
+- **(B) `re_tune` を `TuningOverrides` に入れる:** 共有の型、snapshot、OpenAPI が変わる。
+- **(C) Apply to Fit の後に `GET /config` を読み直し、`re_tune` を入れる:** 再取得の間に、cache に `re_tune` が無い窓が残る（v3 r2）。
+- **(D) key の無い body は常に OFF:** Apply to Fit のたびに OFF になり、ruling 7215094279 に反する。
+- **(E) v6 の変更 3（frontend で `re_tune` を写す）:** echo を補う回避策で、critique で 3 つの major を生んだ。P-0124 の答えの view で置き換える。
+
+#### Compatibility
+
+- **API:** `GET /config` に `tuning.re_tune` が出る。`PUT /config` と、body を持つ `POST /fit`・`/tune` は変更 1 の規則で `re_tune` を保存する。OpenAPI の型は変わらない。書き込みの答えが view になることは P-0124 の互換性に書く。
+- **download:** `ws.config` を書く（`api/workspace.py:571-582`）ので、PUT で保存した `tuning.re_tune` が YAML に出る。
+- **保存形式:** `STUDIO_FORMAT_VERSION` は変えない（workspace は memory にある）。job の `tuning.re_tune` の形は、PATCH と upload が以前から作るものと同じである。
+- **既存の preset:** 保存した値を戻す。`n_rounds` が 1 の dict は OFF と表示される（`RetuneSettingsSection.tsx:35-49`）。`tuning` の無い preset は、読み込みのたびに `tuning: null` が足され、同じ結果になる PUT が 1 回送られる（P-0124 の受け入れる代償 2）。
+- **target の選択:** body は以前から defaults の `tuning: null` を持ち（`useDataPanel.types.ts:71-95`、`config_mixin.py:245-267`）、overrides を空にしている。本案の後は、他の全置換の書き手と同じく Re-tune も OFF に戻る（Decision の Q1）。frontend の body は変えない。
+
+本案の分岐は必要な振る舞いの分岐の選択で、`Firing rate:` の行は置かない。
+
+#### Acceptance Criteria
+
+#734 の受入条件:
+
+- [ ] Tune タブで Re-tune を設定して Tune を始めると、job の保存した config に同じ `tuning.re_tune` があり、結果が設定した round の数を持つ（API と E2E）。
+- [ ] Re-tune を消すと、次の job の config から `re_tune` が消える。
+- [ ] P-0116 child 6 の多 round の unpause の e2e が、Tune タブの通常の経路で緑になる（Decision の Q4 により、下の integration と e2e に分けて満たす）。
+
+regression（server は pytest、frontend は Vitest。Tune の job を走らせる確認では、job の完了と実際に走った round の数を assert する。stub の答えで駆動する undo / redo の確認は、送られる body を assert する）:
+
+- [ ] **PUT による保存:** 保存済みの `re_tune`（`n_rounds: 3`）と overrides から始め、`PUT /config` と、body を持つ `POST /fit`・`/tune` に次の body を送る。`GET /config` の値と、Tune の round の数を確かめる。
+  | body | 期待 |
+  |---|---|
+  | `tuning` の無い body | 保つ、3 round |
+  | `tuning: null` | 消える、1 round |
+  | `re_tune: null` | 消える、1 round |
+  | 別の dict（`n_rounds: 2`） | 2 round |
+- [ ] **Tune への到達:** body なしの `POST /tune` も、保存した `re_tune` の round の数で完了する。
+- [ ] **import と export-code（`0470900`）:** YAML の import の `re_tune` が GET → PUT → `POST /tune` で残る。保存の config が `tuning: {re_tune}` だけの fit job で `GET /jobs/{id}/export-code` が答える。
+- [ ] **preset・undo:**
+  - ON の状態で `tuning` の無い preset を読み込むと、PUT は 1 回で `tuning: null` が送られ、OFF・1 round になる。
+  - undo / redo は、違う 2 つの答えを返す stub で確かめる。履歴の 1 件目が `tuning` の無い編集、2 件目が ON のとき、undo で `tuning: null` が送られる。逆の順では、redo で `tuning: null` が送られる。
+- [ ] **Apply to Fit（P-0124 の答えの view と変更 1 で満たす。回避策の仕組みの test は置かない）:**
+  - ON の状態で Apply to Fit すると、commit の直後の cache の `tuning.re_tune` が前と同じで、`GET /config` とも等しい。その後の Tune の編集の body に `re_tune` が入り、次の Tune は 3 round。
+  - OFF にしてから Apply to Fit すると、cache に `re_tune` が無く、1 round。
+  - import した `re_tune`（`n_rounds: 2`）が、完了した job の値と違う状態で Apply to Fit すると、2 が残る。
+- [ ] **Re-tune の表示と reset:** P-0124 の結びついた受入条件（reset が残る、Re-tune、e2e (b)）で満たす。
+- [ ] **多 round の unpause:**
+  - integration は `test_unpause_study_continuation.py:65-79`・`:117-132` の手順を使う。paused の時点で lineage に round 1 だけがあり、unpause の後の round ごとの trial の数が `[4, 1, 1]`。pause の時点の lineage は HTTP では読めない（`services/_job_outcome.py:46-64`）ため、integration で確かめる。
+  - e2e は、Tune タブから起動し、Tune タブから pause と unpause をして、最後の round の数を確かめる（3 round・6 trial で完了する）。
+- [ ] 既存の `workspace-target-select-puts.spec.ts` の PUT_BUDGET と、`workspace-tune-firstmount.spec.ts` が緑のまま。
+- [ ] BLUEPRINT（`GET /config`、Tune タブの書き込み経路）、`docs/api.md`、CHANGELOG。
+- [ ] 上の test は、P-0124 と合わせた 1 つの PR の CI で走る。
+
+#### Decision
+
+- 2026-11-29 **Accepted**（owner、P-0124 と同時。[#734 comment 7243758532](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7243758532)）。範囲は #734 の最小の変更（変更 1・2）に縮め、v6 の変更 3 は落とす（[#734 comment 7241509562](https://github.com/nbx-liz/LizyStudio/issues/734#issuecomment-7241509562)）。P-0124 の Accepted（[#799 comment 7243562207](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7243562207)）と同時に記録する。
+  - **Q1（target の選択）:** 他の全置換の書き手と同じく、Re-tune を OFF に戻す。
+  - **Q3（`re_tune` の検証）:** 今のまま Tune の worker の中で検証する。保存の時点の検証は範囲外。
+  - **Q4（受入条件の 3 つ目）:** integration（pause の時点で round 1 だけが記録される）と e2e（Tune タブから pause と unpause をして、最後の round の数を確かめる）に分けて満たす。
+  - **1 つの PR:** P-0124 と 1 つの PR で入れ、squash merge する。`e527b65` / `0470900` を cherry-pick し、frontend の変更 2 と test を足す。#783（`ec71b15`）の上で行う。
+  - **全置換の振る舞い:** `tuning` の無い preset・snapshot は Re-tune を OFF にする（ruling 7215094279）。同じ `tuning: null` の body は overrides も空にする（P-0124 の probe 1 と、受入条件の「reset が残る」）。
+- 実装は未着手。P-0123（#788）は #799 root 1 の修正まで保留する（ruling 7241509562）。
+
+
+### P-0124: config の書き込みの 2xx の答えを、次の `GET /config` と同じ保存の view にする（Change Gate: API の応答・共有状態の不変条件、Issue #799 root 1）
+
+- **Date:** 2026-11-29 起票。Codex critique `lizystudio-p0124-critique-20261129` の 3 round と delta check で APPROVE。同日 owner が Accepted（下の Decision）。
+- **Status:** Accepted（owner 2026-11-29、[#799 comment 7243562207](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7243562207)）。実装は未着手（P-0122 と 1 つの PR で入れる）。
+- **Issue:** #799（root 1 のみ。owner ruling 2026-11-29 で分割、[#799 comment 7241509909](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7241509909)）
+- **Related:** P-0109 PR-4b（`absorb_legacy_tuning` / `get_legacy_config_view`）、P-0116 D5（導出された `direction` を捨てる）、P-0110、P-0122（#734。最小の変更を本案と同じ PR に入れる）、P-0123（#788、保留）、#783（`c6320a1`。PR #801 で develop `ec71b15` に merge 済み）
+- **基準:** develop `184a1e7`。再現 test は `test/799-root1-repro`（`f3e9e51`）。行番号は `184a1e7` のもの。実装は #783 の merge（`ec71b15`）の後の develop の上で行う。
+
+Gate-category: shared-state-invariant
+
+#### 目的
+
+`PUT /config` は request body を、`PATCH /config` は raw の `ws.config` を、upload は読んだ file をそのまま `config` に入れて答える。frontend はこの答え（または body）を cache するため、cache と次の `GET /config` が食い違う。#734 の v1〜v6 では、この echo を frontend で補う回避策が毎回新しい major を生んだ（#734 の owner ruling 2026-11-27〜29）。本案は root 1 を止める。3 つの route の 2xx の答えを、GET と同じ関数で作った view にする。frontend は答えの `config` だけを cache と history に入れる。根本の原因（echo）を止めるもので、症状ごとの例外は足さない。
+
+**出荷の制約（hard constraint）:** 本案と #734 の最小の変更は、1 つの PR で入れる。#734 の最小の変更は 2 つある。server 側の `e527b65` / `0470900`（`re_tune` を保存の config に残し、`tuning` の key の無い body は overrides と `re_tune` を保つ）と、frontend の preset の読み込みと undo / redo が `tuning` の無い entry に `tuning: null` を足すことである。両方を合わせた受入条件は、その PR の CI で走る。保証するのは 2 つだけである。(1) PR は squash merge で 1 つの commit として develop に入るので、develop が本案だけの commit を持つことはない。(2) release の tag は、今の release の流れどおり、develop を main に入れる release merge からだけ切る。`publish.yml` は push された `v*` tag の commit を build するだけで、この依存を検査しない。それ以上は主張しない。根拠は背景の probe 1 である。
+
+範囲外: root 2（upload と PATCH の absorb、ストアを 1 つにする、保存の task の導出と一致する明示の `direction` の override）、#734 の振る舞いそのもの、P-0123、並行性、snapshot が stale になること、download と GET の差。
+
+#### 背景（再現）
+
+`f3e9e51` の `tests/regression/test_reg_0799_write_answer_is_view.py` に strict xfail が 4 つある。どの case も `answer["config"] == GET` が成り立たない。
+- `put_empty_tuning`: `tuning={}` の PUT は `{}` を返す。GET に `tuning` は無い。
+- `put_derived_direction`: 導出された `direction` を答えは返すが、GET は落とす（`_drop_derived_direction`、`services/workspace.py:807`）。
+- `patch_after_override`: override の後の PATCH は raw の config を返す。GET は `n_trials` 7 を合成する。
+- `upload_after_override`: override 7 の後に 11 を upload すると、答えは 11、GET は 7。root 2 と絡む。
+
+TestClient で確かめた（`184a1e7`）。`tuning.re_tune` を含む PUT の答えは `re_tune` を持つが、GET は落とす。overrides がある状態で `tuning` の key の無い body（Apply to Fit の形）を PUT すると、答えに `tuning` は無いが、GET は overrides の `tuning` を返す。overrides が空のときに 11 を upload すると、答えと GET はどちらも 11、snapshot は 50 になる。
+
+**probe 1（#734 の最小の変更で reset が残るか）。** `184a1e7` と、それに `e527b65` を当てたものの両方で同じ結果だった。手順は次のとおり。defaults に `tuning:{}` を付けて PUT し、GET を記録する（G0。`tuning` の key が無い）。続けて G0 に `n_trials` 7 を付けて PUT し、その後 G0 を戻す。
+- G0 をそのまま PUT すると 7 が残る（root 1 だけのときの undo と preset の読み込み）。
+- G0 に `tuning: null` を付けて PUT すると 7 が消え、snapshot は 50、`user_set_paths` は空になる（#734 の最小の変更）。
+- develop の echo の entry（defaults に `tuning:{}`）を PUT しても 7 が消える。
+
+`e527b65` の上では、Re-tune を ON にした後の GET（本案の答え）に `re_tune` が出る。GET に seed の変更を加えて PUT しても `re_tune` は残り、`tuning: null` で消える。
+
+**probe 2（view を通る round trip が UI の書く状態を失うか）。** `184a1e7` と `e527b65` の両方で行った。各行で、まず GET に `tuning: null` を付けて PUT し、リセットする。次に GET に T を付けて PUT し、GET と snapshot を記録する。そのうえで「GET に `training.seed` の変更を加えて PUT」（本案の cache。develop で refetch した後も同じ）と「T の body に seed の変更を加えて PUT」（develop の echo）の 2 通りを試し、GET の `tuning`、`tuning_overrides`、`user_set_paths`、effective を比べた。
+- UI が `PUT /config` で書く 11 行はすべて失わない。11 行は `n_trials`、`timeout` 120、`timeout` null、metric `auc`、`auc`+`logloss`、`precision_at_k` k=5、`metrics: []`、space の 1 項目の編集、`space: {}`、`re_tune`、それらの組み合わせである。`space: {}` と（`184a1e7` の）`re_tune` は、書いた時点で absorb されない（以前から）。
+- UI は書かないが PUT で作れる明示の `direction`（metric と食い違うもの）も失わない。
+- 失うのは、`PUT /config/tuning-overrides` で metric と合う `direction`（`maximize` + `auc`）を置いた状態だけである。view の PUT で `direction` が落ちる。develop でも cache が GET を持てば（refetch した後）同じく落ちる。この endpoint を書く client は無い（grep）。
+
+**probe 3（critique round 2 の major 2: task が変わって明示の `direction` が導出と合う）。** `184a1e7` と `e527b65` で同じ結果だった。手順: binary の defaults に `tuning.optuna.params.direction: minimize`（metric なし）を付けて PUT すると、導出は `maximize` なので残る。次に regression の defaults を、`tuning` の key を外して PUT する（Apply to Fit の形）。そのうえで、seed の変更を加えて PUT する。
+
+| 経路 | 書いた後 | regression の PUT の後 | seed の replay の後 |
+|---|---|---|---|
+| view（本案の cache。develop で refetch した後も同じ） | `direction` minimize、`user_set_paths` `[direction]` | 同じ | **`direction` なし、`user_set_paths` `[]`**（effective は minimize のまま） |
+| echo（develop、refetch の前） | 同じ | 同じ | `direction` minimize、`[direction]` が残る |
+
+失われるのは利用者の明示の印で、effective の値ではない。今の Tune タブは `direction` を書かない（`TuneEvaluationSection.tsx:148-151`）。この状態に届くのは、API の client、`direction` を持つ古い preset、import の後の view の PUT である。develop もこの印を、refetch の後の最初の編集で失う。本案は、答えを view にして refetch を要らなくすることで、同じ失い方を refetch の無いときにも起こす。owner ruling 2026-11-29（#799 の comment）により、この状態は #799 root 2 で扱う。
+
+原因（コード）: `api/workspace.py:459` は `{"config": body}`、`:485` は `{"config": patched}`、`:568` は `{"config": config}` を返す。frontend の本番の経路では、`WorkspacePage.tsx:116-124` の `onWriteCommitted` が答えの `config` を cache に書く。その直後に `useModelPanelData.ts:198-199` が `newConfig`（body）で cache を上書きし、history にも body を積む。funnel を使わない分岐（`useModelPanelData.ts:192,276,327,356`、`useConfigSync.ts:205`、`useTargetSelection.ts:207`）も body を cache する。これらは test 専用である。`WorkspacePage.tsx:310,394` が両方の layout を `ConfigWriteFunnelProvider` で包むからである。
+
+#### 変更
+
+1. **server（`api/workspace.py`）:** 3 つの handler は保存の後に `get_legacy_config_view(ws)` を計算し、`config` として返す。GET（`:382`）と同じ関数を使う。PUT と upload の `validation_errors` は今までどおり送られた入力（PUT の body、読んだ file）を検証した結果で、absorb より前に計算する。status、422、409、PATCH が検証しないことは変えない。route と `ConfigUpdateResponse` / `ConfigPatchResponse` の docstring を「`config` は保存の view」に直す。
+2. **frontend の cache（INV-W2）:**
+   - funnel の成功の結果 `saved` の型を `ConfigUpdateResponse` に直す。今の型は `ConfigSnapshot` だが、中身は答えの wrapper である。答えの `config` を取り出す helper を 1 つ置き、`onWriteCommitted`、funnel、funnel を使わない分岐で共用する。
+   - funnel の経路では、cache に書くのは `onWriteCommitted` だけにする。`handleConfigChange` は `setQueryData(newConfig)` を消し、`history.push(<答えの config>)` にする。coalesce された呼び出し元は、残った op の答えを受け取る（`useConfigWriteFunnel.ts:352-358`）。そのため、送られなかった body を cache することも無くなる。
+   - funnel を使わない分岐はすべて、`updateConfig` / `putConfig` の答えの `config` を cache する。
+   - undo と redo は、cursor を動かした後に、新しい `history.replaceCurrent(<答えの config>)` で cursor の entry だけを書き換える。past と future は触らないので、redo は残る。
+   - **形の崩れた 2xx（`config` が object でない）:** 書き手ごとに develop と同じ振る舞いにする。成功として扱い、invalidate して待つことはしない。develop との違いは 2 つで、どちらも意図したものである。develop は truthy な `wrapper.config`（文字列や配列も）をそのまま cache するが、本案は object でなければ退ける。また `console.error` を 1 回出す。空の答えの本文は、ここに届く前に `unwrap` が退ける（`api/workspace.ts:14-18,143-156`）。
+     - `onWriteCommitted` は cache に触らない（`WorkspacePage.tsx:120-123`）。そのため、funnel だけで書く Apply to Fit、CV の同期、target select、undo / redo では cache がそのまま残る。
+     - `handleConfigChange`（preset の読み込みを含む）だけは、develop の `useModelPanelData.ts:198-199` と同じく、送った body を cache し history に積む。この callback の続きは、funnel の `resolve` の後、次の `flushOne` より前に走る（`useConfigWriteFunnel.ts:352-373`）。そのため、並んだ patch はその body に当たり、順序は develop と同じになる。funnel を使わない分岐も、develop と同じく送った body を cache する。
+     - undo / redo は cursor を元の entry に動かし、`replaceCurrent` はしない。送る body は、#734 が足した `tuning: null` を持つことがある。
+3. **等しさの guard は変えない。** `useModelPanelData.ts:142` の develop の `equal(cached, newConfig)`（fast-deep-equal）をそのまま使う。
+   - 受け入れる代償 1: cache が view になると、値が `undefined` の own property を持つ body（数値の欄の clear の後の blur など）は cache と等しくならない。1 回の操作につき、同じ結果になる PUT が最大 1 回余分に出る。書き込みの途中の clear も、途中の blur も、develop の guard は clear を落とさない（受入条件の e2e (a)）。
+   - 受け入れる代償 2: `tuning: {}` を持つ古い preset、新しい view から保存した `tuning` の無い preset（#734 が読み込みのたびに `tuning: null` を足す）は、どちらも答えの view と等しくならない。同じ preset を読むたびに、同じ結果になる PUT が 1 回出る。develop では、echo の cache と等しいので 2 回目は省かれていた。
+4. **文書:** BLUEPRINT の API の表（PUT・PATCH・upload の 3 行、`:2464,2465,2467`）、`docs/api.md:144-147`、CHANGELOG の `Unreleased`。
+
+#### 不変条件
+
+- **INV-W1（server）:** `PUT /config`・`PATCH /config`・`POST /config/upload` のどれかが 2xx を返したら、答えの `config` は、間に別の workspace の書き込みを挟まずに続く `GET /config` の答えと等しい。逐次の主張であり、並行性については何も主張しない。
+- **INV-W4（同じ task の round trip、範囲つき）:** probe 2 の 12 行の状態では、view に `tuning` と `task` の外の変更（計測したのは `training.seed`）を加えて PUT しても、GET の `tuning`、`tuning_overrides`、`user_set_paths` は変わらない。`task` を変える書き込みは主張しない。
+  - **範囲から明示的に除く状態:** `_drop_derived_direction`（`services/workspace.py:807-828`）が行うのと同じ比較で、override の `direction` が、`direction` だけを除いた overrides から body の task（body に無ければ保存の task）について計算した effective の `direction` と一致する状態である。effective の `direction` は effective な metric から導出し、metric の一覧が空か最初の metric が未知のときは catalog の direction か `minimize` に落ちる（`config_mixin.py:168-183,193-223`）。この fallback と一致する場合も含む。overrides の endpoint で作るもの（probe 2 の最後の行）と、task の変化で一致するようになったもの（probe 3）の両方がここに入る。どちらも #799 root 2 で扱う（owner ruling 2026-11-29）。
+- **主張しないこと:** 他の書き込みの経路（`PUT /config/tuning-overrides`、body を持つ `POST /fit` / `POST /tune`、reset）は対象外である。答えが Tune の入力（snapshot、job）と一致すること、範囲の外の状態での不動点も主張しない。
+- **閉じた差分（コードから）:** PUT の view は、body から `tuning` を除き、overrides から投影した `tuning` を足したものである。PATCH と upload の view は、raw の保存から `tuning` だけを差し替えたものである。どちらも、送った内容との違いは top-level の `tuning`（と JSON が落とす `undefined`）に限られる。
+- **INV-W2（frontend の PUT の書き手）:** frontend の `PUT /config` の書き手（funnel を使わない分岐も含む）が 2xx を受けた後、config query の cache と、その書き込みで history に積む entry は、答えの `config` である。request body ではない。upload は対象外で、その答えの保証は INV-W1 が持つ。import は develop と同じく invalidate して GET を取り直す。例外は形の崩れた 2xx だけで、そのときは書き手ごとに develop と同じである（変更 2）。
+
+**答えを読む frontend の箇所**（view が body と違うとき）
+
+| 読み手 | 本案の後 |
+|---|---|
+| `onWriteCommitted`（`WorkspacePage.tsx:116`） | 答えの `config` を cache に書く（今と同じ）。`config` が無いか falsy なら、develop と同じく cache に触らない。文字列や配列など object でない truthy な値は、develop は cache するが、本案は退けて cache に触らない（変更 2 の意図した違い）。形が崩れていれば log を出す |
+| `handleConfigChange` の funnel の経路（`useModelPanelData.ts:179-199`） | cache に書かず、history に答えを積む（今は body で cache を上書きしている） |
+| 同じ関数の、funnel を使わない分岐（test 専用） | 答えを cache し、history に積む |
+| undo / redo（`:313-367`） | cache は `onWriteCommitted`（funnel を使わないときは答え）。cursor の entry を答えで置き換え、redo は残す。`tuning` の無い entry に `tuning: null` を足すのは #734 |
+| 遅れて走る検証（`:203-212`） | 変えない。送った `newConfig` を検証する（PUT の `validation_errors` と同じ入力）。#783 がこの block に generation counter を足す |
+| `useConfigSync` / `useTargetSelection` の funnel を使わない分岐 | 答えの `config` を cache する |
+| funnel の patch の materialize（`materializeOp`） | cache、つまり view に patch を当てる。INV-W4 の範囲では Tune の設定を失わない（除いた状態は root 2） |
+| ConfigForm の auto-reset、MetricsChips、TuneTab の inner_valid の effect | `tuning` の外を読む。閉じた差分によりその値は body と同じなので、追加の PUT は出ない |
+| Tune タブ（設定、Re-tune、評価、search space、空の choice の検出、Tune の可否） | cache の `config.tuning`、つまり view を表示する。`re_tune` は #734 の server 側の変更で view に残る |
+| Tune の snapshot query（`useTuningSnapshot`） | 書き込みで invalidate されない（以前からの stale）。本案で変わらない |
+| preset の保存（`confirmSavePreset`） / 読み込み（`handleLoadPreset`） | view を保存する。`tuning` の無い preset は、#734 で `tuning: null` を足して読む |
+| import（`handleImport`） | `validation_errors` だけを読み、invalidate して GET を取り直す。変わらない |
+| Data Panel の CV の back-sync、`nonExcludedColumns`、Apply to Fit | `tuning` の外を読むか、ok / error しか見ない。変わらない |
+| Fit / Tune の送信（`getSubmitConfig`） | 新しい GET から作る。変わらない |
+
+#### 互換性
+
+- **API:** `config` の中身が変わる。型は `dict[str, Any]` のままなので、OpenAPI の schema の型は変わらない。docstring を直すので、生成した `schema.d.ts` はコメントだけ変わる。再生成して commit する。
+  - PUT の答えの `tuning` は投影になる。`model_params`、`training`、optuna の他の params、導出された `direction`、空の block は返らない（`re_tune` は #734 の後は返る）。`tuning` の key の無い body には、overrides の `tuning` が返る。
+  - PATCH と upload の答えの `tuning` は、投影が block を出すときだけ raw の `tuning` に置き換わる。overrides が明示の空の `space` か null の `evaluation_metrics` だけなら、投影は何も出さず、raw の block がそのまま返る。
+- **upload と root 2:** override 7 の後に 11 を upload すると、答えは 7 になる。取り込んだ 11 が効いていないことが答えで見えるが、root 2 を露わにするだけで、直すのではない。overrides が `None` か空のときは、答えも GET も 11 で、snapshot と body の無い Tune は 50 を使う。この場合 root 2 は見えないまま残る。import の画面はもともと答えの `config` を読まず、GET を取り直している。どちらも後の root 2 の Proposal で扱う。
+- **画面（#734 と一緒に出す前提）:**
+  - Apply to Fit の後も、cache に Tune の設定が残る。今は GET を取り直すまで消えている。
+  - 本案だけでは、Re-tune の toggle が PUT の直後に OFF に戻る。また `tuning` の無い history の entry や preset に戻っても、Tune の reset が効かない（probe 1）。どちらも 1 つの PR にまとめることで防ぐ。
+  - 等しさの guard の代償（変更 3）: 余分な、同じ結果になる PUT が、操作 1 回につき最大 1 回出る。
+- **変わらないもの:** download（raw の `ws.config`）、保存形式、`STUDIO_FORMAT_VERSION`、status code、等しさの guard。
+
+guard を変えないので、skip / select などの条件は足さない。`Firing rate:` の行は置かない。
+
+#### 代替案
+
+- **(A) 書くたびに invalidate して GET を取り直す:** 書き込みごとに GET が 1 回増える。取り直すまでの間に funnel が古い cache に patch を当てる。
+- **(B) echo を残し、書き手ごとに例外を足す（P-0122 v1〜v3）:** owner ruling 2026-11-27 で退けた。
+- **(C) PUT だけ直す:** 本番の frontend は PATCH と upload の `config` を読まない。それでも API の利用者には、同じ欄に 2 つの意味が残る。ruling は 3 つの route を対象にしている。
+- **(D) guard を wire の形（JSON の round trip）で比べる（v2）:** 書き込みの途中で数値の欄を clear すると、まだ古い cache と等しく見えて clear を落とす（critique round 2）。保留中の書き込みを見る仕組みを足す代わりに、guard を変えず、余分な PUT を代償として受け入れる。
+- **(E) 本案だけで出し、reset と Re-tune は frontend で補う:** 補う回避策が #734 の v6 で 3 つの major を生んだ。1 つの PR を採る。
+- **(F) 形の崩れた 2xx で invalidate して待つ（v2）、またはすべての書き手で body を cache する（v3）:** 前者では、並んだ patch が古い cache に当たり、保存した編集を上書きしうる（critique round 2）。後者では、Apply to Fit の `tuning` の無い body が cache の timeout を消し、次の Tune の編集で失わせる（round 3）。書き手ごとに develop と同じ振る舞いを採る。
+
+#### 受入条件
+
+- [ ] `test_reg_0799_write_answer_is_view.py` の 4 つの xfail の mark を外し、すべて pass する。値も assert する: (a) `tuning` が無い、(b) `direction` が無い、(c) `n_trials` 7 と `training.seed` 5、(d) `n_trials` 7（root 2 を露わにする結果であることを docstring に書く）。
+- [ ] **表で駆動する test（答え == 次の GET）:**
+  - PUT: overrides（`None` / 空 / 空でない）× body の `tuning`（無い / null / `{}` / `re_tune` を含む / 導出された `direction`）。PUT では `tuning` 以外のすべての key が body と等しいことも assert する。
+  - PATCH: upload で raw の `tuning` を置いた状態と置かない状態で、ops の `set` / `unset` / `merge`（`tuning` の外の path と `tuning.*` の path）、それに `[]` と省略（何もしない）。
+  - upload: 上の overrides の 3 状態。overrides が空のときの 11 は、答え = GET = 11、snapshot = 50 を固定する（root 2 の残りの固定で、直すのではない）。
+- [ ] PUT と upload の `validation_errors` が、同じ workspace の状態で、同じ入力に対して `POST /config/validate` を呼んだ結果と等しい。
+- [ ] **INV-W4:** probe 2 の 12 行を regression test にする。各行は「状態の書き込み → view に seed を変えて PUT」の 2 つの書き込みからなり、GET の `tuning`、`tuning_overrides`、`user_set_paths` が変わらないことを assert する。INV-W4 が除く状態の 2 つの行（overrides の endpoint の行と、probe 3 の task の変化の行）は、#799 root 2 の strict xfail として並べて置く。
+- [ ] **以下の結びついた test は、すべて本案と #734 の最小の変更を含む 1 つの PR の CI で走る。**
+- [ ] **reset が残る（#734 と合わせて）:** `tuning: {}` を持つ preset を読む → `n_trials` 7 → undo で 7 が消える。消した直後に preset を保存し、`n_trials` 7 → その preset を読むと 7 が消える。どちらも GET と snapshot で assert する。
+- [ ] **Re-tune（#734 と合わせて）:** Tune タブで Re-tune を ON にすると、表示は ON のままで GET と一致する。その後の Fit の編集も挟んで、Tune の job の config に `re_tune` が届き、設定した回数の round が走る。
+- [ ] **Vitest:** stub は body と違う答えを返す（`tuning` を差し替え、overrides の `tuning` を足す）。対象は `handleConfigChange`（funnel の経路と、funnel を使わない分岐）、undo、redo、`useConfigSync` と `useTargetSelection` の funnel を使わない分岐。funnel の経路の test は、本物の `useConfigWriteFunnel` と、本番の `onWriteCommitted` を共用の helper に切り出したものを mount する（`fakeFunnel` は `onWriteCommitted` を呼ばない）。fake funnel の後の cache を assert している既存の test は、この形に直す。
+  - cache と history の現在の entry が答えの `config` と等しい。undo と redo は 2 つの異なる答えで駆動し、復元した view、送った body、redo が残ることを assert する。
+  - **形の崩れた 2xx（本物の funnel で駆動）:** どの case も、成功として扱われること、`console.error` が `toHaveBeenCalledTimes(1)` になることを assert する。
+    - `handleConfigChange`、preset の読み込み、funnel を使わない分岐: cache と history が送った body になる。並んだ auto-reset の patch がその body に当たり、保存した seed を戻さない。
+    - undo / redo: 送った body（`tuning: null` を持ちうる）と history の entry を別々に assert する。cursor は元の entry に動き、entry は書き換わらない。cache は変わらない。
+    - Apply to Fit: timeout を持つ cache で Apply to Fit の答えを形の崩れたものにすると、cache は変わらない。続く Number of trials の編集の PUT は timeout を保ち、GET でも残る。
+    - auto-reset の patch 自身の答えが形の崩れたもの: cache は変わらず（`onWriteCommitted` だけを通る）、history も変わらない。
+    - funnel の CV の同期と target select: cache は変わらず、history も変わらない。続く `onDataChanged` の通常の refetch で、cache が GET になる。
+    - funnel を使わない undo / redo: 送った body を cache し、history の entry は書き換えない（cursor は元の entry に動く）。funnel を使わない CV の同期と target select: 送った body を cache し、history には触らない。
+    - 文字列と配列の `config`: object でないので退け、cache は書き手ごとの上の規則に従う。
+- [ ] 既存の PUT-budget の spec（`workspace-target-select-puts.spec.ts`、`workspace-tune-firstmount.spec.ts`、他の `*-puts.spec.ts`）が green のまま。
+- [ ] **新しい e2e:** すべての `PUT /api/workspace/config` を、静まる時間まで数える。
+  - (a) 数値の欄（`training.seed`）。最初の応答を開いたまま保つ 2 つの順序を試す。(i) seed の無い config で値を入れ、その PUT の途中で clear する。(ii) 値のある config で clear し、その PUT の途中で blur する。どちらも保存の結果は seed なしになる（clear を落とさない）。PUT は合わせて 2 回以下。落ち着いてから blur する版も 2 回以下。
+  - (b) Re-tune の toggle は、ちょうど 1 で、表示は直後に取った GET と一致する。
+  - (c) override の後の Apply to Fit では、Tune タブが overrides を表示し、追加の PUT は出ない。
+  - (d) `tuning: {}` を持つ古い preset と、新しい view から保存した `tuning` の無い preset を、それぞれ 2 回読む。読むたびにちょうど 1。
+- [ ] BLUEPRINT、`docs/api.md`、CHANGELOG、生成した schema が上の変更と一致する。
+
+#### Owner に決めてもらうこと
+
+- なし（下の Decision に記録した）。
+
+#### Decision
+
+- 2026-11-29 **Accepted**（owner、[#799 comment 7243562207](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7243562207)）。Codex critique: 3 round（`lizystudio-p0124-critique-20261129`）と delta check で APPROVE。実装は未着手。次の 3 つは、critique round 2 の間の owner ruling（[#799 comment 7242595141](https://github.com/nbx-liz/LizyStudio/issues/799#issuecomment-7242595141)）と上の Accepted の comment による。
+  - **round trip の除外:** 保存の task について導出される `direction` と一致する、明示の `direction` の override を持つ状態は #799 root 2 で扱う。INV-W4 はこれを明示的に除く。その行は root 2 の strict xfail として置く。
+  - **1 つの PR:** 本案と #734 の最小の変更（`e527b65` / `0470900`、preset の読み込みと undo / redo の `tuning: null`）は 1 つの PR で入れ、squash merge する。release の tag は、develop から main への release merge からだけ切る。縮めた P-0122 の Decision を、本案の Decision と同じ時に記録する。
+  - **#783 が先:** #783（`c6320a1`）を先に merge する。本案の実装はその上に rebase する（同じ遅れて走る検証、`handleImport`、funnel の hold を触るため）。#783 は PR #801 で develop `ec71b15` に merge 済み。
