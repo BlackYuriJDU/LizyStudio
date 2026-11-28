@@ -180,6 +180,10 @@ describe("JobDetailPanel", () => {
 
     expect(await screen.findByText("Running")).toBeInTheDocument();
     expect(screen.getByText("Progress")).toBeInTheDocument();
+    // The bar takes its accessible name from the heading (#754).
+    expect(
+      screen.getByRole("progressbar", { name: "Progress" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Cancel")).toBeInTheDocument();
 
     // Running jobs should not show Delete or completed-only actions
