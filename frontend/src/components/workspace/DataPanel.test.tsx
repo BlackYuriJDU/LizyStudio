@@ -589,7 +589,10 @@ describe("DataPanel — handleTargetChange", () => {
     await selectTarget("target");
 
     await waitFor(() => {
-      expect(mockFetchColumns).toHaveBeenCalledWith("target");
+      expect(mockFetchColumns).toHaveBeenCalledWith(
+        "target",
+        expect.any(AbortSignal),
+      );
     });
   });
 
@@ -654,7 +657,11 @@ describe("DataPanel — handleTargetChange", () => {
     await selectTarget("target");
 
     await waitFor(() => {
-      expect(mockFetchConfigDefaults).toHaveBeenCalledWith("binary", "target");
+      expect(mockFetchConfigDefaults).toHaveBeenCalledWith(
+        "binary",
+        "target",
+        expect.any(AbortSignal),
+      );
     });
     await waitFor(() => {
       expect(mockUpdateConfig).toHaveBeenCalledTimes(1);
@@ -784,7 +791,11 @@ describe("DataPanel — handleTargetChange", () => {
     await selectTarget("target");
 
     await waitFor(() => {
-      expect(mockFetchConfigDefaults).toHaveBeenCalledWith("binary", "target");
+      expect(mockFetchConfigDefaults).toHaveBeenCalledWith(
+        "binary",
+        "target",
+        expect.any(AbortSignal),
+      );
     });
     await waitFor(() => {
       expect(mockUpdateConfig).toHaveBeenCalledTimes(1);
@@ -817,7 +828,10 @@ describe("DataPanel — handleTargetChange", () => {
     await selectTarget("target");
 
     await waitFor(() => {
-      expect(mockFetchColumns).toHaveBeenCalledWith("target");
+      expect(mockFetchColumns).toHaveBeenCalledWith(
+        "target",
+        expect.any(AbortSignal),
+      );
     });
     // Without a detected task, fetchConfigDefaults must not be called
     expect(mockFetchConfigDefaults).not.toHaveBeenCalled();

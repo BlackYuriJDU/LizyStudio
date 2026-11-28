@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Undo, redo and preset load are now disabled from the moment a target is picked until its write has committed or failed. Before, the target-select replace could overwrite a preset or Undo that had already reported success (#783, case 1).
+- A refused config import is no longer cleared by an older debounced or in-flight validation, which used to re-enable Fit about 1.8 s later (#783, case 4).
+
 ## [0.9.0] - 2026-11-27
 
 An API-contract and toolchain release: the workspace endpoints answer RFC 9457 Problem Details (P-0110), Python 3.11 is the new floor (P-0120), and an unreadable saved model is refused with a reason (P-0121). The storage format does not change: `STUDIO_FORMAT_VERSION` stays at 2, and lizyml stays at `>=0.21.1,<0.22.0`. The Tune-tab write path (P-0111, #528) and the `tuning.re_tune` fix (#734) are not part of this release.

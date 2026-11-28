@@ -37,7 +37,10 @@ import type {
   WriteReason,
 } from "@/hooks/useConfigWriteFunnel";
 import { useConfigWriteFunnelOptional } from "@/hooks/useConfigWriteFunnelContext";
-import { useConfigWritePending } from "@/hooks/useConfigWritePending";
+import {
+  isWritePending,
+  useConfigWritePending,
+} from "@/hooks/useConfigWritePending";
 
 const VALIDATION_DEBOUNCE_MS = 500;
 
@@ -125,6 +128,16 @@ export function useModelPanelData({
   const validateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  // Issue #783 case 4: a generation for validation RESULTS only. It is
+  // bumped when a validation is scheduled and when a refused import
+  // publishes its errors; a response commits only if it is unchanged, so an
+  // older validation, pending or in flight, cannot overwrite a refusal.
+  const validationGen = useRef(0);
+  const invalidateValidation = useCallback((): number => {
+    clearTimeout(validateTimer.current);
+    validationGen.current += 1;
+    return validationGen.current;
+  }, []);
   useEffect(() => {
     return () => clearTimeout(validateTimer.current);
   }, []);
@@ -200,10 +213,11 @@ export function useModelPanelData({
       // Successful save clears any prior rejection errors.
       setErrors([]);
 
-      clearTimeout(validateTimer.current);
+      const generation = invalidateValidation();
       validateTimer.current = setTimeout(async () => {
         try {
           const result = await validateConfig(newConfig);
+          if (generation !== validationGen.current) return;
           setErrors(result.errors);
         } catch {
           // silent — validation failures are surfaced via the errors
@@ -212,7 +226,7 @@ export function useModelPanelData({
       }, VALIDATION_DEBOUNCE_MS);
       return true;
     },
-    [queryClient, running, history.push, writeFunnel],
+    [queryClient, running, history.push, writeFunnel, invalidateValidation],
   );
 
   // --------------------------------------------------------------------
@@ -230,6 +244,9 @@ export function useModelPanelData({
         // with saved=false — show why, and keep the prior config.
         const validationErrors = getValidationErrors(err);
         if (validationErrors !== null) {
+          // A refused import outranks any older validation: cancel the
+          // pending timer and drop an in-flight result.
+          invalidateValidation();
           setErrors(validationErrors);
           toast.error(
             `Import failed: ${summarizeValidationErrors(validationErrors)}`,
@@ -239,7 +256,7 @@ export function useModelPanelData({
         toast.error(`Import failed: ${getErrorMessage(err)}`);
       }
     },
-    [queryClient],
+    [queryClient, invalidateValidation],
   );
 
   // P-0092 Q-1 Phase 4: undo/redo route through the funnel when one is
@@ -311,7 +328,7 @@ export function useModelPanelData({
   // early if called then, so no other write can interleave between the
   // snapshot read and this commit.
   const handleUndo = useCallback(async () => {
-    if (writeFunnel?.isFlushing()) return;
+    if (isWritePending(writeFunnel)) return;
     const prev = history.peekUndo();
     if (!prev) return;
     const { ok, viaFunnel, error } = await sendThroughFunnelOrLegacy(
@@ -340,7 +357,7 @@ export function useModelPanelData({
   ]);
 
   const handleRedo = useCallback(async () => {
-    if (writeFunnel?.isFlushing()) return;
+    if (isWritePending(writeFunnel)) return;
     const next = history.peekRedo();
     if (!next) return;
     const { ok, viaFunnel, error } = await sendThroughFunnelOrLegacy(
@@ -383,7 +400,7 @@ export function useModelPanelData({
       // Owner ruling (PR #781 round 2): no preset load while a config
       // write is pending, so its single write cannot coalesce with or
       // queue behind another one; the menu is disabled then too.
-      if (writeFunnel?.isFlushing()) return;
+      if (isWritePending(writeFunnel)) return;
       const preset = loadPreset(name);
       if (!preset) return;
       // Issue #276: presets intentionally omit data-bound fields (path,

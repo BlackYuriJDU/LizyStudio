@@ -22,11 +22,13 @@ export function createControllableFunnel(
   }),
 ) {
   let busy = false;
+  let held = false;
   const listeners = new Set<() => void>();
   const enqueueWrite = vi.fn(async (op: WriteOp) => respond(op));
   const funnel: ConfigWriteFunnel = {
     enqueueWrite,
     isFlushing: () => busy,
+    isHeld: () => held,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -40,5 +42,13 @@ export function createControllableFunnel(
       for (const listener of listeners) listener();
     });
   };
-  return { funnel, enqueueWrite, setBusy };
+  // Issue #783: stands for "a target change is in progress before its write
+  // is queued", the funnel's own `holdPending` window.
+  const setHeld = (next: boolean) => {
+    act(() => {
+      held = next;
+      for (const listener of listeners) listener();
+    });
+  };
+  return { funnel, enqueueWrite, setBusy, setHeld };
 }

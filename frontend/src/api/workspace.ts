@@ -56,9 +56,13 @@ export async function fetchPreview(rows = 5): Promise<PreviewResponse> {
   return unwrap(data, "/api/workspace/data/preview") as PreviewResponse;
 }
 
-export async function fetchColumns(target?: string): Promise<ColumnsResponse> {
+export async function fetchColumns(
+  target?: string,
+  signal?: AbortSignal,
+): Promise<ColumnsResponse> {
   const { data } = await apiClient.GET("/api/workspace/data/columns", {
     params: { query: target ? { target } : {} },
+    signal,
   });
   return unwrap(data, "/api/workspace/data/columns") as ColumnsResponse;
 }
@@ -121,9 +125,11 @@ export async function fetchConfigSchema(): Promise<Record<string, unknown>> {
 export async function fetchConfigDefaults(
   task: string,
   target: string,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const { data } = await apiClient.GET("/api/workspace/config/defaults", {
     params: { query: { task, target } },
+    signal,
   });
   return unwrap(data, "/api/workspace/config/defaults") as Record<
     string,

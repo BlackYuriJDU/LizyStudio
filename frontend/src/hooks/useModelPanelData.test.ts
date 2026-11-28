@@ -768,6 +768,185 @@ describe("useModelPanelData", () => {
   });
 
   // -------------------------------------------------------------------------
+  // Issue #783 case 4: a refused import must not be overwritten by an older
+  // debounced / in-flight validation of a previous edit.
+  // -------------------------------------------------------------------------
+  describe("a refused import outranks an older validation (Issue #783)", () => {
+    const REFUSAL = [{ path: "calibration.method", message: "bad method" }];
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("cancels the pending debounced validation", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.mocked(uploadConfig).mockRejectedValueOnce(validationProblem(REFUSAL));
+      const { wrapper } = makeWrapper();
+      const { result } = renderHook(
+        () => useModelPanelData({ hasData: true, running: false }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.config).toBeDefined());
+
+      await act(async () => {
+        await result.current.handleConfigChange({ model: { name: "LGBM" } });
+      });
+      await act(async () => {
+        await result.current.handleImport(new File(["x"], "c.yaml"));
+      });
+      expect(result.current.errors).toEqual([asServedEntry(REFUSAL[0])]);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      // The older edit's validation never ran and the refusal still stands.
+      expect(validateConfig).toHaveBeenCalledTimes(0);
+      expect(result.current.errors).toEqual([asServedEntry(REFUSAL[0])]);
+      expect(result.current.fitEnabled).toBe(false);
+    });
+
+    it("ignores a validation that was already in flight when the refusal landed", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let respond: (r: { valid: boolean; errors: [] }) => void = () => {};
+      vi.mocked(validateConfig).mockReturnValueOnce(
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+      );
+      vi.mocked(uploadConfig).mockRejectedValueOnce(validationProblem(REFUSAL));
+      const { wrapper } = makeWrapper();
+      const { result } = renderHook(
+        () => useModelPanelData({ hasData: true, running: false }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.config).toBeDefined());
+
+      await act(async () => {
+        await result.current.handleConfigChange({ model: { name: "LGBM" } });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(validateConfig).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await result.current.handleImport(new File(["x"], "c.yaml"));
+      });
+      expect(result.current.errors).toEqual([asServedEntry(REFUSAL[0])]);
+
+      await act(async () => {
+        respond({ valid: true, errors: [] });
+        await Promise.resolve();
+      });
+      expect(result.current.errors).toEqual([asServedEntry(REFUSAL[0])]);
+      expect(result.current.fitEnabled).toBe(false);
+    });
+
+    it("still applies a validation that no refusal outranked", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.mocked(validateConfig).mockResolvedValueOnce({
+        errors: [{ path: "model", message: "late", severity: "error" }],
+      } as never);
+      const { wrapper } = makeWrapper();
+      const { result } = renderHook(
+        () => useModelPanelData({ hasData: true, running: false }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.config).toBeDefined());
+      await act(async () => {
+        await result.current.handleConfigChange({ model: { name: "LGBM" } });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(validateConfig).toHaveBeenCalledTimes(1);
+      expect(result.current.errors).toHaveLength(1);
+    });
+  });
+
+  // Issue #783 case 1: a target change that has not queued its write yet
+  // holds the funnel; undo / redo / preset load stay refused until it ends.
+  it("undo, redo and preset load are refused while a target change holds the funnel (Issue #783)", async () => {
+    const { toast } = await import("sonner");
+    const successSpy = vi.spyOn(toast, "success");
+    const infoSpy = vi.spyOn(toast, "info");
+    localStorage.setItem(
+      "lizystudio-config-presets",
+      JSON.stringify([
+        {
+          name: "p1",
+          config: { model: { name: "P" } },
+          createdAt: "2026-01-01",
+        },
+      ]),
+    );
+    const { funnel, enqueueWrite, setHeld } = createControllableFunnel();
+    const { wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () =>
+        useModelPanelData({
+          hasData: true,
+          running: false,
+          writeFunnel: funnel,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.config).toBeDefined());
+    await act(async () => {
+      await result.current.handleConfigChange({ model: { name: "A" } });
+    });
+    await act(async () => {
+      await result.current.handleConfigChange({ model: { name: "B" } });
+    });
+    expect(enqueueWrite).toHaveBeenCalledTimes(2);
+    successSpy.mockClear();
+    infoSpy.mockClear();
+
+    setHeld(true);
+    expect(result.current.writePending).toBe(true);
+    await act(async () => {
+      await result.current.handleUndo();
+      await result.current.handleRedo();
+      await result.current.handleLoadPreset("p1");
+    });
+    expect(enqueueWrite).toHaveBeenCalledTimes(2);
+    expect(result.current.history.peekUndo()).toEqual({ model: { name: "A" } });
+    expect(successSpy).toHaveBeenCalledTimes(0);
+    expect(infoSpy).toHaveBeenCalledTimes(0);
+
+    setHeld(false);
+    expect(result.current.writePending).toBe(false);
+    await act(async () => {
+      await result.current.handleUndo();
+    });
+    expect(enqueueWrite).toHaveBeenCalledTimes(3);
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+
+    // The redo stack now holds B. Redo under a hold must leave it alone.
+    expect(result.current.history.peekRedo()).toEqual({ model: { name: "B" } });
+    setHeld(true);
+    await act(async () => {
+      await result.current.handleRedo();
+    });
+    expect(enqueueWrite).toHaveBeenCalledTimes(3);
+    expect(result.current.history.peekRedo()).toEqual({ model: { name: "B" } });
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+
+    setHeld(false);
+    await act(async () => {
+      await result.current.handleRedo();
+    });
+    expect(enqueueWrite).toHaveBeenCalledTimes(4);
+    expect(result.current.history.peekRedo()).toBeNull();
+    expect(infoSpy).toHaveBeenCalledTimes(2);
+    expect(infoSpy).toHaveBeenLastCalledWith("Config redone");
+
+    localStorage.removeItem("lizystudio-config-presets");
+    successSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
+  // -------------------------------------------------------------------------
   // Owner ruling (PR #781 round 2): undo, redo and preset load are disabled
   // while a config write is queued or in flight, and their handlers return
   // early if called then, so no other write can interleave between their

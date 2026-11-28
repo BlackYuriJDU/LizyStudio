@@ -1,6 +1,16 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ConfigWriteFunnel } from "./useConfigWriteFunnel";
 
+/**
+ * A write is pending while the funnel flushes or a writer holds it
+ * (Issue #783: a target change before its write is queued).
+ */
+export function isWritePending(
+  funnel: ConfigWriteFunnel | null | undefined,
+): boolean {
+  return (funnel?.isFlushing() ?? false) || (funnel?.isHeld?.() ?? false);
+}
+
 const noSubscription = () => () => {};
 
 /**
@@ -20,9 +30,6 @@ export function useConfigWritePending(
   funnel: ConfigWriteFunnel | null | undefined,
 ): boolean {
   const subscribe = funnel?.subscribe ?? noSubscription;
-  const getSnapshot = useCallback(
-    () => funnel?.isFlushing() ?? false,
-    [funnel],
-  );
+  const getSnapshot = useCallback(() => isWritePending(funnel), [funnel]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
