@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ApiError } from "@/api/client";
 import { isWorkspaceLocked } from "@/api/errors";
+import type { ConfigUpdateResponse } from "@/api/types";
 import { updateConfig } from "@/api/workspace";
 
 /**
@@ -89,7 +90,12 @@ export type WriteOp =
     };
 
 export type WriteResult =
-  | { ok: true; saved: ConfigSnapshot }
+  /**
+   * P-0124: `saved` is the PUT's 2xx answer, whose `config` is the stored
+   * view. Read it with `answeredConfig` / `readWriteAnswer`
+   * (`configWriteAnswer.ts`), which refuse a malformed answer.
+   */
+  | { ok: true; saved: ConfigUpdateResponse }
   | {
       ok: false;
       error: "aborted" | "rejected" | "locked" | "network";
@@ -281,7 +287,7 @@ interface UseConfigWriteFunnelOptions {
    * server-side saved snapshot. Optional so unit tests can observe
    * terminal state without coupling to TanStack Query.
    */
-  onWriteCommitted?: (saved: ConfigSnapshot) => void;
+  onWriteCommitted?: (saved: ConfigUpdateResponse) => void;
   /**
    * Network call. Defaulted to `updateConfig` from `@/api/workspace`,
    * but injectable so unit tests can stub it without `vi.mock`.
@@ -369,7 +375,7 @@ export function useConfigWriteFunnel(
     const body = materializeOp(entry.op, getCachedConfig());
     let result: WriteResult;
     try {
-      const saved = (await putConfig(body)) as ConfigSnapshot;
+      const saved = (await putConfig(body)) as ConfigUpdateResponse;
       onWriteCommitted?.(saved);
       result = { ok: true, saved };
     } catch (err) {

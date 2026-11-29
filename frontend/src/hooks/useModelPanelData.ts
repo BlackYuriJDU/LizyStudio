@@ -30,6 +30,11 @@ import { queryKeys } from "@/api/queryKeys";
 import { type ConfigError, isBlockingError } from "@/api/types";
 import { updateConfig, uploadConfig, validateConfig } from "@/api/workspace";
 import { findEmptyChoiceKeys } from "@/components/workspace/search-space-utils";
+import {
+  answeredConfig,
+  readWriteAnswer,
+  withTuningOffIfAbsent,
+} from "@/hooks/configWriteAnswer";
 import { useConfigHistory } from "@/hooks/useConfigHistory";
 import { useConfigPresets } from "@/hooks/useConfigPresets";
 import type {
@@ -189,6 +194,10 @@ export function useModelPanelData({
         }
         toast.error("Failed to update config");
       };
+      // P-0124 (INV-W2): the history entry (and, without a funnel, the
+      // cache) is the answered stored view, not `newConfig`. On a malformed
+      // 2xx this writer keeps develop's behaviour and caches the body.
+      let answered: Record<string, unknown> | null;
       try {
         if (writeFunnel) {
           const result = await writeFunnel.enqueueWrite({
@@ -201,15 +210,26 @@ export function useModelPanelData({
             if (result.error !== "aborted") rejectWrite(result.details);
             return false;
           }
+          // The funnel's `onWriteCommitted` already cached the view and
+          // reported a malformed answer, so read it without logging.
+          answered = answeredConfig(result.saved);
         } else {
-          await updateConfig(newConfig);
+          answered = readWriteAnswer(
+            await updateConfig(newConfig),
+            "handleConfigChange",
+          );
         }
       } catch (err) {
         rejectWrite(err);
         return false;
       }
-      queryClient.setQueryData(queryKeys.config(), newConfig);
-      history.push(newConfig);
+      // No await between the funnel's resolve and these writes: a patch
+      // queued behind this write (ConfigForm's auto-reset) is materialised
+      // on the next flush, so it lands on what is cached here.
+      if (answered === null || !writeFunnel) {
+        queryClient.setQueryData(queryKeys.config(), answered ?? newConfig);
+      }
+      history.push(answered ?? newConfig);
       // Successful save clears any prior rejection errors.
       setErrors([]);
 
@@ -278,22 +298,42 @@ export function useModelPanelData({
     async (
       body: Record<string, unknown>,
       reason: WriteReason,
-    ): Promise<{ ok: boolean; viaFunnel: boolean; error?: unknown }> => {
+    ): Promise<{
+      ok: boolean;
+      viaFunnel: boolean;
+      answered: Record<string, unknown> | null;
+      error?: unknown;
+    }> => {
       if (writeFunnel) {
         const result = await writeFunnel.enqueueWrite({
           kind: "replace",
           config: body,
           reason,
         });
+        // P-0124: `onWriteCommitted` cached the view and logged a malformed
+        // answer; read it here without logging a second time.
         return result.ok
-          ? { ok: true, viaFunnel: true }
-          : { ok: false, viaFunnel: true, error: result.details };
+          ? {
+              ok: true,
+              viaFunnel: true,
+              answered: answeredConfig(result.saved),
+            }
+          : {
+              ok: false,
+              viaFunnel: true,
+              answered: null,
+              error: result.details,
+            };
       }
       try {
-        await updateConfig(body);
-        return { ok: true, viaFunnel: false };
+        const saved = await updateConfig(body);
+        return {
+          ok: true,
+          viaFunnel: false,
+          answered: readWriteAnswer(saved, reason),
+        };
       } catch (err) {
-        return { ok: false, viaFunnel: false, error: err };
+        return { ok: false, viaFunnel: false, answered: null, error: err };
       }
     },
     [writeFunnel],
@@ -331,8 +371,10 @@ export function useModelPanelData({
     if (isWritePending(writeFunnel)) return;
     const prev = history.peekUndo();
     if (!prev) return;
-    const { ok, viaFunnel, error } = await sendThroughFunnelOrLegacy(
-      prev,
+    // P-0122 change 2: an entry without Tune state switches it off.
+    const body = withTuningOffIfAbsent(prev);
+    const { ok, viaFunnel, answered, error } = await sendThroughFunnelOrLegacy(
+      body,
       "undo",
     );
     if (!ok) {
@@ -340,8 +382,11 @@ export function useModelPanelData({
       return;
     }
     history.undo();
+    // P-0124 (INV-W2): the cursor entry becomes the answered view; past and
+    // future stay, so redo remains. A malformed answer leaves the entry.
+    if (answered !== null) history.replaceCurrent(answered);
     if (!viaFunnel) {
-      queryClient.setQueryData(queryKeys.config(), prev);
+      queryClient.setQueryData(queryKeys.config(), answered ?? body);
     }
     // Owner ruling (PR #781 delta check): only clear the entries a refused
     // undo / redo stored. No validation is started here, so no late result
@@ -360,8 +405,10 @@ export function useModelPanelData({
     if (isWritePending(writeFunnel)) return;
     const next = history.peekRedo();
     if (!next) return;
-    const { ok, viaFunnel, error } = await sendThroughFunnelOrLegacy(
-      next,
+    // P-0122 change 2: an entry without Tune state switches it off.
+    const body = withTuningOffIfAbsent(next);
+    const { ok, viaFunnel, answered, error } = await sendThroughFunnelOrLegacy(
+      body,
       "redo",
     );
     if (!ok) {
@@ -369,8 +416,10 @@ export function useModelPanelData({
       return;
     }
     history.redo();
+    // P-0124 (INV-W2): as undo — the cursor entry becomes the answered view.
+    if (answered !== null) history.replaceCurrent(answered);
     if (!viaFunnel) {
-      queryClient.setQueryData(queryKeys.config(), next);
+      queryClient.setQueryData(queryKeys.config(), answered ?? body);
     }
     // Same as undo: clear the refusal errors, start no validation.
     setErrors([]);
@@ -411,7 +460,11 @@ export function useModelPanelData({
       const current = queryClient.getQueryData<Record<string, unknown>>(
         queryKeys.config(),
       );
-      const merged: Record<string, unknown> = { ...preset };
+      // P-0122 change 2: a preset without Tune state switches it (Re-tune
+      // included) off rather than keeping the current one.
+      const merged: Record<string, unknown> = withTuningOffIfAbsent({
+        ...preset,
+      });
       if (current?.data && merged.data === undefined) {
         merged.data = current.data;
       }

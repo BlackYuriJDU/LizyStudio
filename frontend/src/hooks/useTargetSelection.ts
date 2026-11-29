@@ -10,6 +10,7 @@ import {
   resetCvState,
 } from "@/components/workspace/cv-state";
 import { evalMetricMap } from "@/components/workspace/metric-options";
+import { readWriteAnswer } from "./configWriteAnswer";
 import { surfaceWriteFailure } from "./surfaceWriteFailure";
 import type { ConfigWriteFunnel } from "./useConfigWriteFunnel";
 import { isWritePending } from "./useConfigWritePending";
@@ -253,8 +254,12 @@ export function useTargetSelection({
               return;
             }
           } else if (legacyUpdateConfig) {
-            await legacyUpdateConfig.putConfig(merged);
-            legacyUpdateConfig.setQueryData(merged);
+            const saved = await legacyUpdateConfig.putConfig(merged);
+            // P-0124 (INV-W2): cache the answered stored view; a malformed
+            // answer keeps develop's behaviour and caches the sent body.
+            legacyUpdateConfig.setQueryData(
+              readWriteAnswer(saved, "useTargetSelection") ?? merged,
+            );
           } else {
             // No writer wired — surface clearly instead of silently
             // dropping the user's target pick.

@@ -436,6 +436,9 @@ def config_update(
 ) -> dict[str, Any]:
     """Update config with validation.
 
+    P-0124: a 2xx answers ``config`` with the stored view
+    (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
+
     P-0089 / Issue #279: while a fit/tune job is actively running, the
     config it was created with must be immutable. Cross-hook competing
     writes (CV strategy radio, Folds NumberInput, target/task
@@ -456,7 +459,10 @@ def config_update(
     # never holds two copies of the same intent.
     stripped = absorb_legacy_tuning(ws, body)
     ws.set_config(stripped)
-    return {"config": body, "validation_errors": errors}
+    # P-0124 (INV-W1): answer with the stored view, the same function
+    # GET /config uses, never the request body. ``validation_errors``
+    # stays the result for the submitted body, computed before absorb.
+    return {"config": get_legacy_config_view(ws), "validation_errors": errors}
 
 
 @router.patch("/config", response_model=ConfigPatchResponse)
@@ -466,6 +472,9 @@ def config_patch(
     job_store: JobStore = Depends(get_job_store),
 ) -> dict[str, Any]:
     """Partially update config via patch operations (H-0037).
+
+    P-0124: a 2xx answers ``config`` with the stored view
+    (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
 
     P-0089 / Issue #279: same running-lock semantics as
     ``config_update``. Patches against a locked workspace return 409
@@ -482,7 +491,8 @@ def config_patch(
     except ValueError as exc:
         raise InvalidPatchError(str(exc)) from exc
     ws.set_config(patched)
-    return {"config": patched}
+    # P-0124 (INV-W1): the stored view, as GET /config returns it.
+    return {"config": get_legacy_config_view(ws)}
 
 
 @router.get("/config/tuning-snapshot", response_model=TuningSnapshotResponse)
@@ -552,7 +562,11 @@ async def config_upload(
     file: UploadFile,
     ws: WorkspaceState = Depends(get_workspace),
 ) -> dict[str, Any]:
-    """Load config from an uploaded YAML/JSON file."""
+    """Load config from an uploaded YAML/JSON file.
+
+    P-0124: a 2xx answers ``config`` with the stored view
+    (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
+    """
     try:
         content = await read_upload_checked(file)
     except ValueError as exc:
@@ -565,7 +579,9 @@ async def config_upload(
     errors = validate_config(ws, config)
     _raise_if_blocking(errors)
     ws.set_config(config)
-    return {"config": config, "validation_errors": errors}
+    # P-0124 (INV-W1): the stored view, as GET /config returns it;
+    # ``validation_errors`` is the result for the file that was read.
+    return {"config": get_legacy_config_view(ws), "validation_errors": errors}
 
 
 @router.get("/config/download")

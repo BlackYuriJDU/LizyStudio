@@ -118,4 +118,34 @@ describe("useConfigHistory", () => {
     expect(result.current.peekUndo()).toBeNull();
     expect(result.current.peekRedo()).toBeNull();
   });
+
+  // P-0124: undo / redo rewrite the cursor entry with the answered view.
+  it("replaceCurrent rewrites only the cursor entry and keeps redo", () => {
+    const { result } = renderHook(() => useConfigHistory());
+    act(() => result.current.push({ a: 1 }));
+    act(() => result.current.push({ a: 2 }));
+    act(() => result.current.push({ a: 3 }));
+    act(() => {
+      result.current.undo();
+    });
+    act(() => result.current.replaceCurrent({ a: 2, view: true }));
+
+    expect(result.current.peekCurrent()).toEqual({ a: 2, view: true });
+    expect(result.current.peekUndo()).toEqual({ a: 1 });
+    expect(result.current.peekRedo()).toEqual({ a: 3 });
+    expect(result.current.canRedo).toBe(true);
+    let redone: Record<string, unknown> | null = null;
+    act(() => {
+      redone = result.current.redo();
+    });
+    expect(redone).toEqual({ a: 3 });
+    expect(result.current.peekUndo()).toEqual({ a: 2, view: true });
+  });
+
+  it("replaceCurrent is a no-op on an empty history", () => {
+    const { result } = renderHook(() => useConfigHistory());
+    act(() => result.current.replaceCurrent({ a: 1 }));
+    expect(result.current.peekCurrent()).toBeNull();
+    expect(result.current.canUndo).toBe(false);
+  });
 });

@@ -5,10 +5,15 @@
  * contract of the isolated hook (params wiring + state mutation order)
  * so the extraction stays reversible.
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryKeys } from "@/api/queryKeys";
 import type { ColumnInfo, ColumnsResponse, UiSchema } from "@/api/types";
 import {
   type BlockedGroupKFoldState,
@@ -23,7 +28,8 @@ import {
   validationProblem,
   workspaceLockedProblem,
 } from "@/test/problemDetails";
-import type { WriteResult } from "./useConfigWriteFunnel";
+import { commitWriteAnswer } from "./configWriteAnswer";
+import { useConfigWriteFunnel, type WriteResult } from "./useConfigWriteFunnel";
 import { buildSyncKey, type ColumnOverride } from "./useDataPanel.types";
 
 const mocks = vi.hoisted(() => ({
@@ -806,6 +812,184 @@ describe("useTargetSelection", () => {
       expect(deps.setTarget).toHaveBeenCalledWith("a");
       expect(deps.preseedSyncKey).toHaveBeenCalledTimes(1);
       expect(deps.onDataChanged).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // P-0124 (INV-W2): the no-funnel branch caches the answered view; a
+  // malformed 2xx keeps develop's behaviour (cache the sent body) and logs
+  // once. String and array `config` values are rejected.
+  describe("no-funnel cache write (P-0124)", () => {
+    const DEFAULTS = {
+      config_version: 1,
+      task: "binary",
+      data: {},
+      features: {},
+      split: { method: "kfold", n_splits: 5 },
+      model: { name: "lgbm", params: {} },
+    };
+
+    function renderLegacy(answer: unknown) {
+      mocks.fetchColumns.mockResolvedValue(COLS_OK);
+      mocks.fetchConfigDefaults.mockResolvedValue(DEFAULTS);
+      const putConfig = vi.fn(async (_body: Record<string, unknown>) => answer);
+      const setQueryData = vi.fn((_config: Record<string, unknown>) => {});
+      const { result } = renderHook(
+        () =>
+          useTargetSelection({
+            target: null,
+            columns: [],
+            overrides: {},
+            task: null,
+            cv: INITIAL_CV_STATE,
+            blocked: INITIAL_BLOCKED_STATE,
+            dataPath: "/data/x.csv",
+            setTarget: fn(),
+            setTask: fn(),
+            setCv: fn(),
+            setBlocked: fn(),
+            setColumns: fn(),
+            setOverrides: fn(),
+            setSyncSuppressed: fn(),
+            preseedSyncKey: fn(),
+            onDataChanged: fn(),
+            onTaskChanged: fn(),
+            writeFunnel: null,
+            legacyUpdateConfig: { putConfig, setQueryData },
+          }),
+        { wrapper: createWrapper() },
+      );
+      return { result, putConfig, setQueryData };
+    }
+
+    it("caches the answered view, not the merged body", async () => {
+      const view = {
+        ...DEFAULTS,
+        tuning: { optuna: { params: { n_trials: 7 } } },
+      };
+      const { result, putConfig, setQueryData } = renderLegacy({
+        config: view,
+        validation_errors: [],
+      });
+      await act(async () => {
+        await result.current.handleTargetChange("a");
+      });
+      expect(putConfig).toHaveBeenCalledTimes(1);
+      expect(putConfig.mock.calls[0][0]).not.toEqual(view);
+      expect(setQueryData).toHaveBeenCalledTimes(1);
+      expect(setQueryData.mock.calls[0][0]).toEqual(view);
+    });
+
+    it.each([
+      ["no config", {}],
+      ["string config", { config: "x", validation_errors: [] }],
+      ["array config", { config: [1], validation_errors: [] }],
+    ])(
+      "a malformed 2xx (%s) caches the sent body and logs once",
+      async (_l, answer) => {
+        const errorSpy = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        const { result, putConfig, setQueryData } = renderLegacy(answer);
+        await act(async () => {
+          await result.current.handleTargetChange("a");
+        });
+        expect(putConfig).toHaveBeenCalledTimes(1);
+        expect(setQueryData).toHaveBeenCalledTimes(1);
+        expect(setQueryData.mock.calls[0][0]).toEqual(
+          putConfig.mock.calls[0][0],
+        );
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        errorSpy.mockRestore();
+      },
+    );
+  });
+
+  // P-0124 change 2: the production writer behind the real funnel, wired
+  // with the production `onWriteCommitted`. A malformed 2xx is a committed
+  // pick (target set, sync key preseeded, onDataChanged once, no toast),
+  // the cache is left as it was, and the answer is logged once.
+  describe("a malformed 2xx through the real funnel (P-0124)", () => {
+    it.each([
+      ["no config", { validation_errors: [] }],
+      ["array config", { config: [1], validation_errors: [] }],
+    ])("(%s) commits the pick and leaves the cache", async (_l, answer) => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.fetchColumns.mockResolvedValue(COLS_OK);
+      mocks.fetchConfigDefaults.mockResolvedValue({
+        config_version: 1,
+        task: "binary",
+        data: {},
+        features: {},
+        split: { method: "kfold", n_splits: 5 },
+        model: { name: "lgbm", params: {} },
+      });
+      mocks.updateConfig.mockResolvedValue(answer);
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 60_000 } },
+      });
+      const seeded = {
+        task: "binary",
+        tuning: { optuna: { params: { timeout: 120 } } },
+      };
+      queryClient.setQueryData(queryKeys.config(), seeded);
+      const deps = {
+        setTarget: fn<[string | null]>(),
+        preseedSyncKey: fn<[string]>(),
+        onDataChanged: fn<[]>(),
+      };
+      const { result } = renderHook(
+        () => {
+          const client = useQueryClient();
+          const funnel = useConfigWriteFunnel({
+            getCachedConfig: () =>
+              client.getQueryData<Record<string, unknown>>(queryKeys.config()),
+            onWriteCommitted: (saved) => commitWriteAnswer(client, saved),
+            putConfig: mocks.updateConfig,
+          });
+          return useTargetSelection({
+            target: null,
+            columns: [],
+            overrides: {},
+            task: null,
+            cv: INITIAL_CV_STATE,
+            blocked: INITIAL_BLOCKED_STATE,
+            dataPath: "/data/x.csv",
+            setTarget: deps.setTarget,
+            setTask: fn(),
+            setCv: fn(),
+            setBlocked: fn(),
+            setColumns: fn(),
+            setOverrides: fn(),
+            setSyncSuppressed: fn(),
+            preseedSyncKey: deps.preseedSyncKey,
+            onDataChanged: deps.onDataChanged,
+            onTaskChanged: fn(),
+            writeFunnel: funnel,
+          });
+        },
+        {
+          wrapper: ({ children }: { children: ReactNode }) =>
+            createElement(
+              QueryClientProvider,
+              { client: queryClient },
+              children,
+            ),
+        },
+      );
+
+      await act(async () => {
+        await result.current.handleTargetChange("a");
+      });
+
+      expect(mocks.updateConfig).toHaveBeenCalledTimes(1);
+      expect(mocks.toastError).toHaveBeenCalledTimes(0);
+      expect(deps.setTarget).toHaveBeenCalledTimes(1);
+      expect(deps.setTarget).toHaveBeenCalledWith("a");
+      expect(deps.preseedSyncKey).toHaveBeenCalledTimes(1);
+      expect(deps.onDataChanged).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(queryKeys.config())).toEqual(seeded);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
     });
   });
 });

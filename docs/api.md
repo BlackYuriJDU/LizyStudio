@@ -141,10 +141,10 @@ still answers `422` with the legacy envelope below, on every path.
 | GET | `/api/workspace/config/schema` | JSON Schema for config form |
 | GET | `/api/workspace/config/defaults` | Default config (query: `task`, `target`) |
 | GET | `/api/workspace/config` | Current config |
-| PUT | `/api/workspace/config` | Replace config. `200 {config, validation_errors}` when saved (`validation_errors` holds warnings only); `422` Problem Details when a blocking entry refuses it; `409 WORKSPACE_LOCKED` while a job runs |
-| PATCH | `/api/workspace/config` | Partial config update |
+| PUT | `/api/workspace/config` | Replace config. `200 {config, validation_errors}` when saved (`validation_errors` holds warnings only, for the submitted body); `422` Problem Details when a blocking entry refuses it; `409 WORKSPACE_LOCKED` while a job runs. The `200` `config` is the stored view, equal to the next `GET /api/workspace/config`, not the body (P-0124). A body without a `tuning` key keeps the Tune overrides and the stored `tuning.re_tune`; a `tuning` block replaces both (P-0122) |
+| PATCH | `/api/workspace/config` | Partial config update. The `200` `config` is the stored view, equal to the next `GET /api/workspace/config` (P-0124) |
 | POST | `/api/workspace/config/validate` | Validate config (dry run) |
-| POST | `/api/workspace/config/upload` | Load config from YAML/JSON file. `200` and `422` as for `PUT /api/workspace/config`; `400` when the file cannot be read or parsed. It has no running-job lock check, so it never answers `409` |
+| POST | `/api/workspace/config/upload` | Load config from YAML/JSON file. `200` and `422` as for `PUT /api/workspace/config`; `400` when the file cannot be read or parsed. It has no running-job lock check, so it never answers `409`. The `200` `config` is the stored view, equal to the next `GET /api/workspace/config`, not the file (P-0124) |
 | GET | `/api/workspace/config/download` | Download config as YAML |
 
 ### Workspace — Data

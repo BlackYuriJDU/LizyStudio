@@ -20,6 +20,7 @@ import {
   validationProblem,
   workspaceLockedProblem,
 } from "@/test/problemDetails";
+import { renderWithRealFunnel } from "@/test/realFunnelHarness";
 import { useModelPanelData } from "./useModelPanelData";
 
 // All API calls are mocked — we only need to prove the hook wires them
@@ -38,9 +39,13 @@ vi.mock("@/api/workspace", () => ({
   // PUT /config returns { config, validation_errors } per
   // ConfigUpdateResponse on a 200, and throws a 422 ApiError when it
   // refuses the body (P-0110). Default mock simulates a successful save.
-  updateConfig: vi
-    .fn()
-    .mockResolvedValue({ config: {}, validation_errors: [] }),
+  // P-0124: `config` is the stored view, which the hook caches; the
+  // default stands for a server whose view equals the body. Tests of the
+  // answer-is-the-view rule stub an answer that differs from the body.
+  updateConfig: vi.fn(async (body: Record<string, unknown>) => ({
+    config: body,
+    validation_errors: [],
+  })),
   uploadConfig: vi.fn().mockResolvedValue({ validation_errors: [] }),
   validateConfig: vi.fn().mockResolvedValue({ errors: [] }),
 }));
@@ -52,6 +57,11 @@ import {
   uploadConfig,
   validateConfig,
 } from "@/api/workspace";
+
+// P-0124: a successful PUT whose stored view equals the body.
+async function echoAnswer(body: Record<string, unknown>) {
+  return { config: body, validation_errors: [] };
+}
 
 function makeWrapper() {
   const queryClient = new QueryClient({
@@ -500,11 +510,11 @@ describe("useModelPanelData", () => {
 
     it("does not push rejected config onto history (undo would otherwise re-apply it)", async () => {
       vi.mocked(updateConfig)
-        .mockResolvedValueOnce({ config: {}, validation_errors: [] })
+        .mockImplementationOnce(echoAnswer)
         .mockRejectedValueOnce(
           validationProblem([{ path: "data", message: "Field required" }]),
         )
-        .mockResolvedValueOnce({ config: {}, validation_errors: [] });
+        .mockImplementationOnce(echoAnswer);
 
       const { wrapper } = makeWrapper();
       const { result } = renderHook(
@@ -1019,8 +1029,11 @@ describe("useModelPanelData", () => {
         await result.current.handleRedo();
       });
       expect(enqueueWrite).toHaveBeenCalledTimes(4);
+      // P-0124: the A entry is the undo's answered view, which the echo
+      // stub returns with the `tuning: null` the undo sent (P-0122).
       expect(result.current.history.peekUndo()).toEqual({
         model: { name: "A" },
+        tuning: null,
       });
       expect(infoSpy).toHaveBeenCalledTimes(1);
       expect(infoSpy).toHaveBeenCalledWith("Config redone");
@@ -1040,8 +1053,8 @@ describe("useModelPanelData", () => {
   describe("undo / redo refused by the backend (P-0110)", () => {
     async function renderWithTwoEdits() {
       vi.mocked(updateConfig)
-        .mockResolvedValueOnce({ config: {}, validation_errors: [] })
-        .mockResolvedValueOnce({ config: {}, validation_errors: [] });
+        .mockImplementationOnce(echoAnswer)
+        .mockImplementationOnce(echoAnswer);
       const { wrapper, queryClient } = makeWrapper();
       const { result } = renderHook(
         () => useModelPanelData({ hasData: true, running: false }),
@@ -1068,8 +1081,10 @@ describe("useModelPanelData", () => {
       });
 
       expect(updateConfig).toHaveBeenCalledTimes(3);
+      // P-0122: an entry without `tuning` is sent with `tuning: null`.
       expect(vi.mocked(updateConfig).mock.calls[2][0]).toEqual({
         model: { name: "A" },
+        tuning: null,
       });
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledWith(
@@ -1109,10 +1124,7 @@ describe("useModelPanelData", () => {
         const { result } = await renderWithTwoEdits();
         if (handler === "handleRedo") {
           // Move to A first so B is the redo target.
-          vi.mocked(updateConfig).mockResolvedValueOnce({
-            config: {},
-            validation_errors: [],
-          });
+          vi.mocked(updateConfig).mockImplementationOnce(echoAnswer);
           await act(async () => {
             await result.current.handleUndo();
           });
@@ -1127,10 +1139,7 @@ describe("useModelPanelData", () => {
         expect(result.current.fitEnabled).toBe(false);
 
         vi.mocked(validateConfig).mockClear();
-        vi.mocked(updateConfig).mockResolvedValueOnce({
-          config: {},
-          validation_errors: [],
-        });
+        vi.mocked(updateConfig).mockImplementationOnce(echoAnswer);
         await act(async () => {
           await result.current[handler]();
         });
@@ -1148,10 +1157,7 @@ describe("useModelPanelData", () => {
       await passValidationDebounce();
       vi.mocked(validateConfig).mockClear();
 
-      vi.mocked(updateConfig).mockResolvedValueOnce({
-        config: {},
-        validation_errors: [],
-      });
+      vi.mocked(updateConfig).mockImplementationOnce(echoAnswer);
       await act(async () => {
         await result.current.handleUndo();
       });
@@ -1170,10 +1176,7 @@ describe("useModelPanelData", () => {
     it("a refused redo keeps the cursor and the cache on the current snapshot", async () => {
       const { toast } = await import("sonner");
       const { result, queryClient } = await renderWithTwoEdits();
-      vi.mocked(updateConfig).mockResolvedValueOnce({
-        config: {},
-        validation_errors: [],
-      });
+      vi.mocked(updateConfig).mockImplementationOnce(echoAnswer);
       await act(async () => {
         await result.current.handleUndo();
       });
@@ -1189,8 +1192,10 @@ describe("useModelPanelData", () => {
       });
 
       expect(updateConfig).toHaveBeenCalledTimes(4);
+      // P-0122: an entry without `tuning` is sent with `tuning: null`.
       expect(vi.mocked(updateConfig).mock.calls[3][0]).toEqual({
         model: { name: "B" },
+        tuning: null,
       });
       expect(errorSpy).toHaveBeenCalledTimes(0);
       expect(infoSpy).toHaveBeenCalledTimes(1);
@@ -1203,8 +1208,11 @@ describe("useModelPanelData", () => {
         model: { name: "B" },
       });
       expect(result.current.history.peekUndo()).toBeNull();
+      // P-0124: the cache holds the undo's answered view (the echo stub
+      // answers the body it was sent, `tuning: null` included).
       expect(queryClient.getQueryData(queryKeys.config())).toEqual({
         model: { name: "A" },
+        tuning: null,
       });
       errorSpy.mockRestore();
     });
@@ -1258,32 +1266,32 @@ describe("useModelPanelData", () => {
       };
     }
 
+    // P-0124: the cache on the funnel path is written by the production
+    // `onWriteCommitted` only, so this test mounts the real funnel with it
+    // (the stub funnel below never calls `onWriteCommitted`).
     it("handleConfigChange routes through funnel with reason=config-form-edit", async () => {
-      const { funnel, calls } = createStubFunnel(() => ({
-        ok: true,
-        saved: { config: {}, validation_errors: [] },
+      const putConfig = vi.fn(async (body: Record<string, unknown>) => ({
+        config: body,
+        validation_errors: [],
       }));
-
-      const { wrapper, queryClient } = makeWrapper();
-      const { result } = renderHook(
-        () =>
-          useModelPanelData({
-            hasData: true,
-            running: false,
-            // biome-ignore lint/suspicious/noExplicitAny: stub funnel for test
-            writeFunnel: funnel as any,
-          }),
-        { wrapper },
-      );
-      await waitFor(() => expect(result.current.config).toBeDefined());
+      const { result, queryClient, enqueue } =
+        await renderWithRealFunnel(putConfig);
 
       await act(async () => {
-        await result.current.handleConfigChange({ model: { name: "LGBM" } });
+        await result.current.panel.handleConfigChange({
+          model: { name: "LGBM" },
+        });
       });
 
-      expect(calls).toEqual([
-        { reason: "config-form-edit", config: { model: { name: "LGBM" } } },
-      ]);
+      // The op handed to the funnel at enqueue time.
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue.mock.calls[0][0]).toEqual({
+        kind: "replace",
+        config: { model: { name: "LGBM" } },
+        reason: "config-form-edit",
+      });
+      expect(putConfig).toHaveBeenCalledTimes(1);
+      expect(putConfig.mock.calls[0][0]).toEqual({ model: { name: "LGBM" } });
       // Direct updateConfig must NOT have been called when the funnel is wired.
       expect(updateConfig).not.toHaveBeenCalled();
       expect(queryClient.getQueryData(queryKeys.config())).toEqual({
@@ -1362,9 +1370,9 @@ describe("useModelPanelData", () => {
     });
 
     it("handleUndo routes through funnel with reason=undo on success", async () => {
-      const { funnel, calls } = createStubFunnel(() => ({
+      const { funnel, calls } = createStubFunnel((op) => ({
         ok: true,
-        saved: { config: {}, validation_errors: [] },
+        saved: { config: op.config, validation_errors: [] },
       }));
 
       const { wrapper } = makeWrapper();
@@ -1400,13 +1408,14 @@ describe("useModelPanelData", () => {
       // the right reason AND the right body (the prior history entry).
       const undoCall = calls.find((c) => c.reason === "undo");
       expect(undoCall).toBeDefined();
-      expect(undoCall?.config).toEqual({ model: { name: "A" } });
+      // P-0122: the entry has no `tuning`, so it is sent as `tuning: null`.
+      expect(undoCall?.config).toEqual({ model: { name: "A" }, tuning: null });
     });
 
     it("handleRedo routes through funnel with reason=redo", async () => {
-      const { funnel, calls } = createStubFunnel(() => ({
+      const { funnel, calls } = createStubFunnel((op) => ({
         ok: true,
-        saved: { config: {}, validation_errors: [] },
+        saved: { config: op.config, validation_errors: [] },
       }));
 
       const { wrapper } = makeWrapper();
@@ -1439,7 +1448,7 @@ describe("useModelPanelData", () => {
       // enqueued with the right reason and the right history body.
       const redoCall = calls.find((c) => c.reason === "redo");
       expect(redoCall).toBeDefined();
-      expect(redoCall?.config).toEqual({ model: { name: "B" } });
+      expect(redoCall?.config).toEqual({ model: { name: "B" }, tuning: null });
     });
 
     it("handleUndo surfaces 'Undo failed' toast when funnel returns ok=false", async () => {

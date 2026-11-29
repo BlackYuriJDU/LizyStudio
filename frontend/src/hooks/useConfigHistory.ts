@@ -49,6 +49,13 @@ export function useConfigHistory() {
     return JSON.parse(next) as Record<string, unknown>;
   }, []);
 
+  // P-0124: rewrite the entry at the cursor (the answered view of an undo /
+  // redo write) without touching past or future, so redo stays available.
+  const replaceCurrent = useCallback((config: Record<string, unknown>) => {
+    if (!currentRef.current) return;
+    currentRef.current = JSON.stringify(config);
+  }, []);
+
   // P-0110: read the undo / redo target without moving the cursor, so a
   // caller can PUT it first and commit with undo() / redo() only once the
   // backend accepted it.
@@ -66,5 +73,22 @@ export function useConfigHistory() {
       : (JSON.parse(top) as Record<string, unknown>);
   }, []);
 
-  return { push, undo, redo, peekUndo, peekRedo, canUndo, canRedo };
+  // The entry at the cursor, or null before the first push.
+  const peekCurrent = useCallback((): Record<string, unknown> | null => {
+    return currentRef.current
+      ? (JSON.parse(currentRef.current) as Record<string, unknown>)
+      : null;
+  }, []);
+
+  return {
+    push,
+    undo,
+    redo,
+    replaceCurrent,
+    peekCurrent,
+    peekUndo,
+    peekRedo,
+    canUndo,
+    canRedo,
+  };
 }

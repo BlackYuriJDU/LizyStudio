@@ -130,6 +130,10 @@ class ConfigUpdateResponse(BaseModel):
     ``saved`` flag. ``validation_errors`` holds only non-blocking
     entries (``severity`` ``"warning"`` / ``"info"``, P-0100); a blocking
     entry answers 422 :class:`ProblemDetails` instead.
+
+    P-0124: ``config`` is the stored view, the same body the next
+    ``GET /config`` returns, not the submitted input. ``validation_errors``
+    is the result for the submitted input (the PUT body or the read file).
     """
 
     config: dict[str, Any]
@@ -213,6 +217,12 @@ def problem_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
 
 
 class ConfigPatchResponse(BaseModel):
+    """200 body of ``PATCH /config``.
+
+    P-0124: ``config`` is the stored view, the same body the next
+    ``GET /config`` returns.
+    """
+
     config: dict[str, Any]
 
 

@@ -23,6 +23,7 @@ import {
 } from "@/components/workspace/DataPanel";
 import { ModelPanel } from "@/components/workspace/ModelPanel";
 import { ResultsPanel } from "@/components/workspace/ResultsPanel";
+import { commitWriteAnswer } from "@/hooks/configWriteAnswer";
 import { useBackgroundNotification } from "@/hooks/useBackgroundNotification";
 import { useBeforeUnloadDirty } from "@/hooks/useBeforeUnloadDirty";
 import { useConfigWriteFunnel } from "@/hooks/useConfigWriteFunnel";
@@ -113,15 +114,12 @@ export function WorkspacePage() {
   const writeFunnel = useConfigWriteFunnel({
     getCachedConfig: () =>
       queryClient.getQueryData<Record<string, unknown>>(queryKeys.config()),
-    onWriteCommitted: (saved) => {
-      // P-0110: the funnel only calls this on a 2xx, and a 2xx means
-      // the backend saved the body. A rejection is a 422 the funnel
-      // reports as `ok: false`, and its consumers re-fetch.
-      const wrapper = saved as { config?: Record<string, unknown> };
-      if (wrapper?.config) {
-        queryClient.setQueryData(queryKeys.config(), wrapper.config);
-      }
-    },
+    // P-0110: the funnel only calls this on a 2xx, and a 2xx means the
+    // backend saved the body. A rejection is a 422 the funnel reports as
+    // `ok: false`, and its consumers re-fetch. P-0124: the answer's
+    // `config` is the stored view; this is the only cache writer of the
+    // funnel path, and a malformed answer leaves the cache untouched.
+    onWriteCommitted: (saved) => commitWriteAnswer(queryClient, saved),
   });
 
   // P-0102 v3-24b: warn the user before reload / tab-close while a
