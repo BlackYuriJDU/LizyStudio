@@ -7,10 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The 2xx answer of the config writes is the stored view (P-0124, #799).** `PUT /api/workspace/config`, `PATCH /api/workspace/config` and `POST /api/workspace/config/upload` now answer `config` with what the next `GET /api/workspace/config` returns, not the request body (PUT), the raw stored config (PATCH) or the file that was read (upload). The difference is in the top-level `tuning` block only: the PUT answer carries the `tuning` the Tune overrides project (no `model_params`, `training`, other optuna params, a metric-derived `direction` or an empty block), and a PUT without a `tuning` key answers the stored overrides' `tuning`. `validation_errors` is still the result for the submitted input. The status codes, the OpenAPI types and the storage format (`STUDIO_FORMAT_VERSION` 2) do not change. In the web UI, every `PUT /config` write caches this answer, and the writers that record undo history (form edits, preset load, undo and redo) record the answer, not the body they sent. Apply to Fit, CV sync and target selection add no history entry, and a config import still re-fetches `GET /config`. Loading a preset or undoing to an entry without `tuning` now switches Tune settings, Re-tune included, off.
+
 ### Fixed
 
 - Undo, redo and preset load are now disabled from the moment a target is picked until its write has committed or failed. Before, the target-select replace could overwrite a preset or Undo that had already reported success (#783, case 1).
 - A refused config import is no longer cleared by an older debounced or in-flight validation, which used to re-enable Fit about 1.8 s later (#783, case 4).
+- The Tune tab's Re-tune setting now reaches the Tune job (P-0122, #734). `PUT /config` and the body of `POST /fit` / `/tune` dropped `tuning.re_tune`, so a Tune started from the Tune tab always ran one round and the switch showed OFF after a reload. `GET /config` now shows the stored `re_tune`; a write without a `tuning` key keeps it, and a `tuning` block replaces it (removed when it is not an object). Apply to Fit keeps Re-tune on.
 
 ## [0.9.0] - 2026-11-27
 

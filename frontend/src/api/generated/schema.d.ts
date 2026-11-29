@@ -274,6 +274,9 @@ export interface paths {
          * Config Update
          * @description Update config with validation.
          *
+         *     P-0124: a 2xx answers ``config`` with the stored view
+         *     (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
+         *
          *     P-0089 / Issue #279: while a fit/tune job is actively running, the
          *     config it was created with must be immutable. Cross-hook competing
          *     writes (CV strategy radio, Folds NumberInput, target/task
@@ -292,6 +295,9 @@ export interface paths {
         /**
          * Config Patch
          * @description Partially update config via patch operations (H-0037).
+         *
+         *     P-0124: a 2xx answers ``config`` with the stored view
+         *     (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
          *
          *     P-0089 / Issue #279: same running-lock semantics as
          *     ``config_update``. Patches against a locked workspace return 409
@@ -395,6 +401,9 @@ export interface paths {
         /**
          * Config Upload
          * @description Load config from an uploaded YAML/JSON file.
+         *
+         *     P-0124: a 2xx answers ``config`` with the stored view
+         *     (:func:`get_legacy_config_view`), equal to the next ``GET /config``.
          */
         post: operations["config_upload_api_workspace_config_upload_post"];
         delete?: never;
@@ -1404,7 +1413,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** ConfigPatchResponse */
+        /**
+         * ConfigPatchResponse
+         * @description 200 body of ``PATCH /config``.
+         *
+         *     P-0124: ``config`` is the stored view, the same body the next
+         *     ``GET /config`` returns.
+         */
         ConfigPatchResponse: {
             /** Config */
             config: {
@@ -1419,6 +1434,10 @@ export interface components {
          *     ``saved`` flag. ``validation_errors`` holds only non-blocking
          *     entries (``severity`` ``"warning"`` / ``"info"``, P-0100); a blocking
          *     entry answers 422 :class:`ProblemDetails` instead.
+         *
+         *     P-0124: ``config`` is the stored view, the same body the next
+         *     ``GET /config`` returns, not the submitted input. ``validation_errors``
+         *     is the result for the submitted input (the PUT body or the read file).
          */
         ConfigUpdateResponse: {
             /** Config */

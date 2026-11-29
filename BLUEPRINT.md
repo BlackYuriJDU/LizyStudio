@@ -997,6 +997,8 @@ LizyML 0.9.0 (H-0068) の **Study Resume + Boundary Expansion** を GUI から�
 
 > **DoS ガード**: バックエンドは `n_rounds <= 20` および `n_trials <= 10,000` を強制する (H-0061)。GUI 側は n_rounds 10 で上限、実際の API は 20 まで許容するが通常利用はしない。
 
+> **書き込み経路（P-0122 / P-0124）**: Re-tune の Switch は他の Tune タブの編集と同じく `PUT /api/workspace/config` で config 全体を書く。`re_tune` は `TuningOverrides` の外にあり、dict のときだけ保存の config に `{"tuning": {"re_tune": …}}` として残り、`GET /config` に出る。`tuning` key の無い body（Apply to Fit）は `re_tune` を保つ。frontend は、どの `PUT /config` の書き込みでも答え（保存の view）を cache に入れる。undo 履歴に答えを積むのは、履歴を持つ書き手（フォームの編集、preset の読み込み、undo / redo）だけである。Apply to Fit、CV の同期、target の選択は cache だけを更新し、履歴には積まない。preset の読み込みと undo / redo は、`tuning` key の無い entry に `tuning: null` を足して送るので、Re-tune を含む Tune 設定は OFF に戻る。
+
 **Search Space セクション（config.tuning.optuna.space）:**
 
 Search Space は `model.params` のキーに対応する探索範囲を定義する。`tuning.optuna.space` は以下の形式の辞書:
@@ -2460,11 +2462,11 @@ Workspace の揮発状態を管理する。
 |---------|------|------|
 | GET | `/api/workspace/config/schema` | Config の JSON Schema を返す |
 | GET | `/api/workspace/config/defaults` | 完全なデフォルト Config を返す（query: `task`, `target`）(H-0025) |
-| GET | `/api/workspace/config` | 現在の Config を返す（legacy compat — `tuning` block は `ws.tuning_overrides` から sparse 投影） |
-| PUT | `/api/workspace/config` | Config を更新（バリデーション付き）。保存できたら 200 `{config, validation_errors}`（`validation_errors` は warning / info だけ）、blocking なエラーがあれば保存せず 422 Problem Details（P-0110、§6.1.1）。body 内の `tuning` block は `absorb_legacy_tuning` 経由で `ws.tuning_overrides` に吸収される (P-0109 PR-4b 互換 shim) |
-| PATCH | `/api/workspace/config` | Config を部分更新（指定キーのみマージ）（H-0037） |
+| GET | `/api/workspace/config` | 現在の Config を返す（legacy compat — `tuning` block は `ws.tuning_overrides` から sparse 投影し、保存済みの dict の `tuning.re_tune` を横に置く。P-0122） |
+| PUT | `/api/workspace/config` | Config を更新（バリデーション付き）。保存できたら 200 `{config, validation_errors}`（`validation_errors` は warning / info だけ）、blocking なエラーがあれば保存せず 422 Problem Details（P-0110、§6.1.1）。body 内の `tuning` block は `absorb_legacy_tuning` 経由で `ws.tuning_overrides` に吸収される (P-0109 PR-4b 互換 shim)。`tuning` key の無い body は overrides と保存済みの `re_tune` を保ち、`tuning` key の有る body は両方を置き換える（`re_tune` は dict のときだけ残る。P-0122）。200 の `config` は body ではなく保存の view で、次の `GET /api/workspace/config` と等しい（P-0124 INV-W1）。`validation_errors` は送られた body の検証結果 |
+| PATCH | `/api/workspace/config` | Config を部分更新（指定キーのみマージ）（H-0037）。200 の `config` は保存の view で、次の `GET /api/workspace/config` と等しい（P-0124） |
 | POST | `/api/workspace/config/validate` | Config dict をバリデーションのみ行う |
-| POST | `/api/workspace/config/upload` | YAML/JSON ファイルから読み込み。200 と 422 は `PUT /api/workspace/config` と同じ（200 = 保存済み、blocking なエラーは 422 Problem Details。P-0110）。ファイルが読めない・parse できないときは 400。running-lock の検査は無いので 409 は返さない |
+| POST | `/api/workspace/config/upload` | YAML/JSON ファイルから読み込み。200 と 422 は `PUT /api/workspace/config` と同じ（200 = 保存済み、blocking なエラーは 422 Problem Details。P-0110）。ファイルが読めない・parse できないときは 400。running-lock の検査は無いので 409 は返さない。200 の `config` は読んだ file ではなく保存の view で、次の `GET /api/workspace/config` と等しい（P-0124）。`validation_errors` は読んだ file の検証結果 |
 | GET | `/api/workspace/config/download` | 現在の Config を YAML でダウンロード |
 | GET | `/api/workspace/config/tuning-snapshot` | Tune タブ用の effective + defaults 同梱応答 `{tuning_effective, tuning_defaults}`（P-0109 PR-4a / SSOT 読み path） |
 | PUT | `/api/workspace/config/tuning-overrides` | sparse `TuningOverrides` を `ws.tuning_overrides` に outright replace。新 effective を echo（P-0109 PR-4a / SSOT 書き path） |

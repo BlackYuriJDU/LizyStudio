@@ -36,6 +36,11 @@ from lizystudio.services.training import (
     _build_optuna_study_name,
     run_tune,
 )
+from lizystudio.services.workspace import (
+    WorkspaceState,
+    absorb_legacy_tuning,
+    materialize_tuning_for_job,
+)
 from tests.lifecycle_seed import admitted_sink
 
 pytestmark = pytest.mark.integration
@@ -163,6 +168,39 @@ def test_unpause_runs_the_planned_rounds_left(tmp_path: Path) -> None:
     assert done.tune_result is not None
     assert len(done.tune_result.trials) == 7
     assert done.fit_result is not None
+
+
+def test_unpause_of_a_tune_tab_job_runs_the_rounds_left(tmp_path: Path) -> None:
+    """P-0122 / #734: the Re-tune the Tune tab writes reaches an unpaused job.
+
+    The job config is built the way ``PUT /config`` then ``POST /tune``
+    build it (``absorb_legacy_tuning`` then ``materialize_tuning_for_job``),
+    from a body carrying ``tuning.re_tune``. Before #734 the absorb dropped
+    ``re_tune`` and the job ran one round. The pause parks the job with only
+    round 1 in the lineage (checked in ``_pause_then_unpause``; the lineage
+    at the pause is not readable over HTTP, so this is an integration test).
+    """
+    body = _config(4)
+    body["tuning"] = {
+        "optuna": {
+            "params": {"n_trials": 4},
+            "space": body["tuning"]["optuna"]["space"],
+        },
+        "re_tune": {"n_rounds": 3, "n_trials": 1},
+    }
+    ws = WorkspaceState(backend=LizyMLAdapter())
+    ws.set_config(absorb_legacy_tuning(ws, body))
+    job_config = materialize_tuning_for_job(ws)
+    assert job_config["tuning"]["re_tune"] == {"n_rounds": 3, "n_trials": 1}
+
+    _, _, done, storage, study_name = _pause_then_unpause(tmp_path, job_config)
+
+    assert done.status == "completed", done.error
+    lineage = read_study_lineage(storage, study_name)
+    assert lineage.state == "completed"
+    assert [r.n_trials for r in lineage.rounds] == [4, 1, 1]
+    assert done.tune_result is not None
+    assert len(done.tune_result.trials) == 6
 
 
 def test_unpause_after_the_only_round_closed_restores_without_a_trial(

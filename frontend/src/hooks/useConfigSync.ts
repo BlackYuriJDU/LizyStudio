@@ -20,6 +20,7 @@ import {
   recommendedInnerValid,
 } from "@/components/workspace/cv-state";
 import { buildSyncedConfig } from "./buildSyncedConfig";
+import { readWriteAnswer } from "./configWriteAnswer";
 import type { ConfigWriteFunnel } from "./useConfigWriteFunnel";
 import { useConfigWriteFunnelOptional } from "./useConfigWriteFunnelContext";
 import type { ColumnOverride, TaskType } from "./useDataPanel.types";
@@ -194,7 +195,9 @@ export function useConfigSync({
         }
       } else {
         try {
-          await updateConfig(merged, { signal: controller.signal });
+          const saved = await updateConfig(merged, {
+            signal: controller.signal,
+          });
           if (controller.signal.aborted) return;
           // P-0090 / Issue #278 residual: write the merged config to
           // the cache atomically with the PUT so ConfigForm's stale-
@@ -202,7 +205,12 @@ export function useConfigSync({
           // clear) don't race a second PUT through
           // useModelPanelData.handleConfigChange that reverts the
           // user's just-applied CV strategy or task.
-          queryClient.setQueryData(queryKeys.config(), merged);
+          // P-0124 (INV-W2): cache the answered stored view; a malformed
+          // answer keeps develop's behaviour and caches the sent body.
+          queryClient.setQueryData(
+            queryKeys.config(),
+            readWriteAnswer(saved, "useConfigSync") ?? merged,
+          );
         } catch (err) {
           putError = err;
         }

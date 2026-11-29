@@ -1440,7 +1440,10 @@ describe("ConfigForm — inner_valid_options (Inner Validation select)", () => {
     const funnel: ConfigWriteFunnel = {
       enqueueWrite: vi.fn(async (op) => {
         enqueued.push(op);
-        return { ok: true as const, saved: {} as Record<string, unknown> };
+        return {
+          ok: true as const,
+          saved: { config: {}, validation_errors: [] },
+        };
       }) as ConfigWriteFunnel["enqueueWrite"],
       isFlushing: () => false,
     };
@@ -1917,7 +1920,7 @@ describe("ConfigForm — advanced DynParam onChange propagation", () => {
         opts.onEnqueue?.(op);
         return {
           ok: true as const,
-          saved: {} as Record<string, unknown>,
+          saved: { config: {}, validation_errors: [] },
         };
       }) as ConfigWriteFunnel["enqueueWrite"],
       isFlushing: () => opts.isFlushing,

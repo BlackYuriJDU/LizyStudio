@@ -86,7 +86,10 @@ describe("surfaceWriteFailure", () => {
   });
 
   it("is silent for a committed or aborted write", () => {
-    surfaceWriteFailure({ ok: true, saved: {} });
+    surfaceWriteFailure({
+      ok: true,
+      saved: { config: {}, validation_errors: [] },
+    });
     surfaceWriteFailure({ ok: false, error: "aborted" });
     expect(mocks.toastError).toHaveBeenCalledTimes(0);
     expect(mocks.toastInfo).toHaveBeenCalledTimes(0);

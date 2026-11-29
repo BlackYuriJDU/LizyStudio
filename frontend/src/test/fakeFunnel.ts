@@ -16,9 +16,15 @@ import type {
  * sent while it should have been a no-op.
  */
 export function createControllableFunnel(
-  respond: (op: WriteOp) => WriteResult | Promise<WriteResult> = () => ({
+  // P-0124: writers read the answered view from `saved.config`. The default
+  // stands for a server whose view equals the replace body. This fake never
+  // calls `onWriteCommitted`, so tests of the cache use the real funnel.
+  respond: (op: WriteOp) => WriteResult | Promise<WriteResult> = (op) => ({
     ok: true,
-    saved: { config: {}, validation_errors: [] },
+    saved: {
+      config: op.kind === "replace" ? op.config : {},
+      validation_errors: [],
+    },
   }),
 ) {
   let busy = false;
