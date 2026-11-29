@@ -16,8 +16,10 @@ event gates; every wait is bounded by a timeout.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +30,10 @@ from lizystudio.api import workspace as ws_api
 from lizystudio.services import subprocess_runner, training
 from lizystudio.services._child_barrier import ENV_VAR
 from tests.regression.p0119_harness import (
+    CHILD_WAIT,
     Call,
     Gate,
+    Reaper,
     Recorder,
     app_parts,
     join_worker,
@@ -39,7 +43,6 @@ from tests.regression.p0119_harness import (
 
 pytestmark = pytest.mark.integration
 
-_CHILD_WAIT = 60.0
 _POINTS = ("setup", "core_entry")
 
 
@@ -67,7 +70,7 @@ class ChildBarrier:
         self._monkeypatch.delenv(ENV_VAR, raising=False)
 
     def wait_reached(self, point: str) -> None:
-        deadline = time.monotonic() + _CHILD_WAIT
+        deadline = time.monotonic() + CHILD_WAIT
         while not (self.dir / f"{point}.reached").exists():
             assert time.monotonic() < deadline, f"child never reached {point}"
             time.sleep(0.02)
@@ -116,6 +119,13 @@ class ChildEnv:
     def post(self, url: str, **kwargs: Any) -> Any:
         return self.client.post(url, **kwargs)
 
+    def gate(self) -> Gate:
+        """A gate that bounds a real child's spawn, import and run."""
+        return Gate(timeout=CHILD_WAIT)
+
+    def join(self) -> None:
+        join_worker(self.client, CHILD_WAIT)
+
     def status(self, job_id: str) -> str:
         job = self.store.get(job_id)
         assert job is not None
@@ -130,17 +140,32 @@ class ChildEnv:
         self.barrier.wait_reached("core_entry")
         assert self.post(f"/api/jobs/{job_id}/pause").status_code == 200
         self.barrier.release("core_entry")
-        join_worker(self.client)
+        self.join()
         assert self.status(job_id) == "paused"
         assert self.store.active_job_id == job_id
         return job_id
 
 
+@contextlib.contextmanager
+def child_env_scope(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ChildEnv]:
+    """A :class:`ChildEnv` whose exit, on any path, reaps its gates, workers
+    and children and raises if one survives (#786)."""
+    reaper = Reaper()
+    child_env = ChildEnv(client, tmp_path, monkeypatch)
+    try:
+        yield child_env
+    finally:
+        reaper.close(child_env.children)
+
+
 @pytest.fixture()
 def cenv(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> ChildEnv:
-    return ChildEnv(client, tmp_path, monkeypatch)
+) -> Iterator[ChildEnv]:
+    with child_env_scope(client, tmp_path, monkeypatch) as child_env:
+        yield child_env
 
 
 def test_697_window1a_reset_during_child_setup_cancels_without_force_release(
@@ -158,7 +183,7 @@ def test_697_window1a_reset_during_child_setup_cancels_without_force_release(
     assert cenv.post("/api/workspace/reset").status_code == 200
     elapsed = time.monotonic() - started
     cenv.barrier.release("setup")
-    join_worker(cenv.client)
+    cenv.join()
     assert elapsed < ws_api._RESET_WAIT_TIMEOUT
     assert cenv.status(job_id) == "cancelled"
     assert cenv.store.active_job_id is None
@@ -178,7 +203,7 @@ def test_697_window1b_cancel_during_child_setup_ends_cancelled(
     cenv.barrier.wait_reached("setup")
     assert cenv.post(f"/api/jobs/{job_id}/cancel").status_code == 200
     cenv.barrier.release("setup")
-    join_worker(cenv.client)
+    cenv.join()
     assert cenv.status(job_id) == "cancelled"
     assert cenv.store.active_job_id is None
     assert cenv.rec.terminal_frames(job_id)[frames_before:] == ["error:JOB_CANCELLED"]
@@ -214,7 +239,7 @@ def test_race_a_subprocess_second_unpause_is_refused(
     job_id = cenv.start_paused_tune()
     cenv.barrier.disarm()
     spawned = len(cenv.children)
-    gate = Gate()
+    gate = cenv.gate()
     monkeypatch.setattr(
         training, "_join_previous_thread", gate.wrap(training._join_previous_thread)
     )
@@ -223,8 +248,8 @@ def test_race_a_subprocess_second_unpause_is_refused(
     second = cenv.post(f"/api/jobs/{job_id}/unpause")
     assert second.status_code == 400, second.text
     gate.release.set()
-    assert first.result().status_code == 200
-    join_worker(cenv.client)
+    assert first.result(CHILD_WAIT).status_code == 200
+    cenv.join()
     assert len(cenv.children) - spawned == 1
     assert cenv.status(job_id) == "completed"
 
@@ -239,7 +264,7 @@ def test_race_b_subprocess_cancel_after_admission(cenv: ChildEnv) -> None:
     cenv.barrier.wait_reached("core_entry")
     assert cenv.post(f"/api/jobs/{job_id}/cancel").status_code == 200
     cenv.barrier.release("core_entry")
-    join_worker(cenv.client)
+    cenv.join()
     assert cenv.status(job_id) == "cancelled"
     assert cenv.rec.terminal_frames(job_id) == ["error:JOB_CANCELLED"]
     assert metric(cenv.client, "tune", "cancelled") - before == 1
@@ -251,7 +276,7 @@ def test_race_b_subprocess_cancel_before_admission_spawns_nothing(
 ) -> None:
     """Race B (subprocess), reverse order: cancel of the reserved job is 200,
     its launch is refused and no child is spawned."""
-    gate = Gate()
+    gate = cenv.gate()
     monkeypatch.setattr(ws_api, "start_tune_async", gate.wrap(ws_api.start_tune_async))
     tune = Call(lambda: cenv.post("/api/workspace/tune"))
     gate.wait_reached()
@@ -259,7 +284,7 @@ def test_race_b_subprocess_cancel_before_admission_spawns_nothing(
     assert job_id is not None
     assert cenv.post(f"/api/jobs/{job_id}/cancel").status_code == 200
     gate.release.set()
-    assert tune.result().status_code == 409
+    assert tune.result(CHILD_WAIT).status_code == 409
     assert cenv.children == []
     assert cenv.status(job_id) == "cancelled"
 
@@ -268,7 +293,7 @@ def _killed_child_job(
     cenv: ChildEnv, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[str, Gate]:
     """A tune whose child is SIGKILLed in setup, the parent held at reconcile."""
-    gate = Gate()
+    gate = cenv.gate()
     monkeypatch.setattr(
         subprocess_runner,
         "_reconcile_subprocess_result",
@@ -290,7 +315,7 @@ def test_window4_cancel_before_the_reconcile_ends_cancelled(
     job_id, gate = _killed_child_job(cenv, monkeypatch)
     assert cenv.post(f"/api/jobs/{job_id}/cancel").status_code == 200
     gate.release.set()
-    join_worker(cenv.client)
+    cenv.join()
     assert cenv.status(job_id) == "cancelled"
     assert cenv.rec.writes_of(job_id, "cancelled") == 1
     assert cenv.rec.terminal_frames(job_id) == ["error:JOB_CANCELLED"]
@@ -304,7 +329,7 @@ def test_window4_cancel_inside_the_reconcile_waits_and_is_400(
     seam is new in P-0119, so this test has no RED on develop."""
     from lizystudio.services._job_lifecycle import JobLifecycle
 
-    lock_gate = Gate()
+    lock_gate = cenv.gate()
     monkeypatch.setattr(
         JobLifecycle, "_commit_locked", lock_gate.wrap(JobLifecycle._commit_locked)
     )
@@ -316,8 +341,8 @@ def test_window4_cancel_inside_the_reconcile_waits_and_is_400(
     cancel = Call(lambda: cenv.post(f"/api/jobs/{job_id}/cancel"))
     assert cancel.finished_within(0.3) is False, "cancel did not wait for the lock"
     lock_gate.release.set()
-    assert cancel.result().status_code == 400
-    join_worker(cenv.client)
+    assert cancel.result(CHILD_WAIT).status_code == 400
+    cenv.join()
     assert cenv.status(job_id) == "failed"
     assert cenv.rec.writes_of(job_id, "failed") == 1
     assert cenv.rec.terminal_frames(job_id) == ["error:default"]
