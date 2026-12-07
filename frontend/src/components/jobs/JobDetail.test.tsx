@@ -135,6 +135,23 @@ describe("JobDetailPanel", () => {
     expect(screen.queryByText("Export")).not.toBeInTheDocument();
   });
 
+  it("uses the solid danger colors on the Failed badge", async () => {
+    mockFetchJob.mockResolvedValue(makeJob({ status: "failed" }));
+
+    renderWithProviders(
+      <JobDetailPanel
+        jobId="test-job-1"
+        jobNumber={1}
+        onJobDeleted={vi.fn()}
+        onJobChanged={vi.fn()}
+      />,
+    );
+
+    const badge = await screen.findByText("\u2717 Failed");
+    expect(badge).toHaveClass("bg-danger-solid", "text-danger-solid-fg");
+    expect(badge).not.toHaveClass("bg-destructive");
+  });
+
   it("renders cancelled job with cancellation message", async () => {
     const cancelledJob = makeJob({
       status: "cancelled",
@@ -186,6 +203,24 @@ describe("JobDetailPanel", () => {
     expect(screen.queryByText("Delete")).not.toBeInTheDocument();
     expect(screen.queryByText("Inference")).not.toBeInTheDocument();
     expect(screen.queryByText("Export")).not.toBeInTheDocument();
+  });
+
+  it("names the running job progress bar Progress", async () => {
+    mockFetchJob.mockResolvedValue(makeJob({ status: "running" }));
+
+    renderWithProviders(
+      <JobDetailPanel
+        jobId="test-job-1"
+        jobNumber={1}
+        onJobDeleted={vi.fn()}
+        onJobChanged={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Running");
+    expect(
+      screen.getByRole("progressbar", { name: "Progress" }),
+    ).toBeInTheDocument();
   });
 
   it("renders running tune job with Pause and Cancel actions", async () => {

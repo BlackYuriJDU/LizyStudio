@@ -51,6 +51,7 @@ export function ResultsRunningView({
       </div>
 
       <Progress
+        aria-label="Job progress"
         value={indeterminate ? undefined : pct}
         className={`mb-2${indeterminate ? " animate-pulse" : ""}`}
       />

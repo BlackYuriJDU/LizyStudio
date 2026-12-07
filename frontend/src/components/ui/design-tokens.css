@@ -36,6 +36,9 @@
   --lzs-danger-bg: hsl(0, 86%, 97%);         /* ≈ red-50 */
   --lzs-danger-fg: hsl(0, 63%, 31%);         /* ≈ red-800 / red-700 */
   --lzs-danger-border: hsl(0, 96%, 89%);     /* ≈ red-200 */
+  /* White on this solid danger background has a 6.41:1 contrast ratio. */
+  --lzs-danger-solid-bg: hsl(0, 74%, 42%);
+  --lzs-danger-solid-fg: #fff;
 
   --lzs-info-bg: hsl(214, 100%, 97%);        /* ≈ blue-50 */
   --lzs-info-fg: hsl(217, 91%, 60%);         /* ≈ blue-500 (icon) */
@@ -72,6 +75,9 @@
   --lzs-danger-bg: hsl(0, 63%, 18%);         /* ≈ red-900 / red-950 */
   --lzs-danger-fg: hsl(0, 94%, 75%);         /* ≈ red-400 */
   --lzs-danger-border: hsl(0, 63%, 31%);     /* ≈ red-700 */
+  /* White on this solid danger background has a 6.41:1 contrast ratio. */
+  --lzs-danger-solid-bg: hsl(0, 74%, 42%);
+  --lzs-danger-solid-fg: #fff;
 
   --lzs-info-bg: hsl(224, 71%, 20%);         /* ≈ blue-900 */
   --lzs-info-fg: hsl(213, 94%, 68%);         /* ≈ blue-400 */

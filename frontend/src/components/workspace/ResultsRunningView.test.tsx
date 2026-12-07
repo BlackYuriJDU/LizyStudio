@@ -52,6 +52,13 @@ describe("ResultsRunningView — Trial table + LiveTrialChart wiring", () => {
     expect(screen.getByText(/Tune/)).toBeInTheDocument();
   });
 
+  it("names the workspace progress bar Job progress", () => {
+    render(<ResultsRunningView {...baseProps} progress={null} />);
+    expect(
+      screen.getByRole("progressbar", { name: "Job progress" }),
+    ).toBeInTheDocument();
+  });
+
   it("does NOT render the trial table when trial_results is empty", () => {
     render(
       <ResultsRunningView

@@ -6,7 +6,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import type { LineageNode } from "@/api/jobs";
@@ -483,6 +483,7 @@ function RunningView({
   job: JobDetailType;
   progress: ProgressMessage | null;
 }) {
+  const progressHeadingId = React.useId();
   const indeterminate = progress != null && progress.total === 0;
   const pct =
     progress && progress.total > 0
@@ -492,13 +493,16 @@ function RunningView({
 
   return (
     <div>
-      <h4 className="mb-2 text-sm font-medium">Progress</h4>
+      <h4 id={progressHeadingId} className="mb-2 text-sm font-medium">
+        Progress
+      </h4>
       {isTune && progress && progress.total > 0 && (
         <p className="mb-1 text-sm">
           Trial {progress.current} / {progress.total}
         </p>
       )}
       <Progress
+        aria-labelledby={progressHeadingId}
         value={indeterminate ? undefined : pct}
         className={`mb-2${indeterminate ? " animate-pulse" : ""}`}
       />

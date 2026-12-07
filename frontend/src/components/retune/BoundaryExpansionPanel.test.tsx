@@ -55,6 +55,20 @@ describe("BoundaryExpansionPanel", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3);
   });
 
+  it("names each position progress bar after its dimension", () => {
+    render(
+      <BoundaryExpansionPanel
+        report={makeReport([baseDim, { ...baseDim, name: "num_leaves" }])}
+      />,
+    );
+    expect(
+      screen.getByRole("progressbar", { name: "learning_rate position" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "num_leaves position" }),
+    ).toBeInTheDocument();
+  });
+
   it("highlights expanded rows and marks them via aria-label", () => {
     render(
       <BoundaryExpansionPanel

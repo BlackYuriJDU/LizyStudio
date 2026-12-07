@@ -76,6 +76,8 @@
   --color-danger: var(--lzs-danger-bg);
   --color-danger-fg: var(--lzs-danger-fg);
   --color-danger-border: var(--lzs-danger-border);
+  --color-danger-solid: var(--lzs-danger-solid-bg);
+  --color-danger-solid-fg: var(--lzs-danger-solid-fg);
 
   --color-info: var(--lzs-info-bg);
   --color-info-fg: var(--lzs-info-fg);

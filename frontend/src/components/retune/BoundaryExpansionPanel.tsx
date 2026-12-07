@@ -106,7 +106,11 @@ export function BoundaryExpansionPanel({
                     return (
                       <>
                         <div className="hidden md:flex items-center gap-1.5">
-                          <Progress value={pct} className="h-1.5 w-12" />
+                          <Progress
+                            aria-label={`${dim.name} position`}
+                            value={pct}
+                            className="h-1.5 w-12"
+                          />
                           <span className="text-xs tabular-nums text-muted-foreground ml-1.5">
                             {pct.toFixed(0)}%
                           </span>
