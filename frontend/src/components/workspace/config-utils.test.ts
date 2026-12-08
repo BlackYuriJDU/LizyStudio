@@ -218,6 +218,60 @@ describe("resolveSchema", () => {
     const result = resolveSchema(prop, {}, { kind: "b", y: "hello" });
     expect(result.properties?.y).toBeDefined();
   });
+
+  it("does not match an alternative whose const is 'undefined' when the value lacks the key", () => {
+    const literalUndefined: SchemaProperty = {
+      type: "object",
+      title: "LiteralUndefined",
+      properties: { kind: { const: "undefined" } },
+    };
+    const typeB: SchemaProperty = {
+      type: "object",
+      title: "TypeB",
+      properties: { other: { const: "b" } },
+    };
+    const prop: SchemaProperty = { anyOf: [literalUndefined, typeB] };
+    const result = resolveSchema(prop, {}, { other: "b" });
+    expect(result.activeAlternativeIndex).toBe(1);
+  });
+
+  it("compares anyOf consts strictly, without coercing through String()", () => {
+    const numberConst: SchemaProperty = {
+      type: "object",
+      title: "NumberConst",
+      properties: { kind: { const: 1 } },
+    };
+    const stringConst: SchemaProperty = {
+      type: "object",
+      title: "StringConst",
+      properties: { kind: { const: "1" } },
+    };
+    const prop: SchemaProperty = { anyOf: [numberConst, stringConst] };
+    expect(resolveSchema(prop, {}, { kind: "1" }).activeAlternativeIndex).toBe(
+      1,
+    );
+    expect(resolveSchema(prop, {}, { kind: 1 }).activeAlternativeIndex).toBe(0);
+  });
+
+  it("does not treat true and 'true' as the same anyOf const", () => {
+    const booleanConst: SchemaProperty = {
+      type: "object",
+      title: "BooleanConst",
+      properties: { kind: { const: true } },
+    };
+    const stringConst: SchemaProperty = {
+      type: "object",
+      title: "StringConst",
+      properties: { kind: { const: "true" } },
+    };
+    const prop: SchemaProperty = { anyOf: [booleanConst, stringConst] };
+    expect(
+      resolveSchema(prop, {}, { kind: "true" }).activeAlternativeIndex,
+    ).toBe(1);
+    expect(resolveSchema(prop, {}, { kind: true }).activeAlternativeIndex).toBe(
+      0,
+    );
+  });
 });
 
 it("resolves oneOf with discriminator — picks matching variant", () => {

@@ -153,10 +153,13 @@ export function resolveSchema(
         const matchIndex = resolvedAlternatives.findIndex((alt) => {
           if (!alt.properties) return false;
           return Object.entries(alt.properties).some(([k, p]) => {
+            // Only a key the value actually carries can select an alternative,
+            // and the const must equal it without String() coercion: otherwise
+            // a missing key matches const "undefined" and 1 matches "1".
+            if (!Object.hasOwn(currentObj, k)) return false;
             const resolved = resolveSchema(p, defs, undefined, _visited);
             return (
-              resolved.const !== undefined &&
-              String(resolved.const) === String(currentObj[k])
+              resolved.const !== undefined && resolved.const === currentObj[k]
             );
           });
         });
